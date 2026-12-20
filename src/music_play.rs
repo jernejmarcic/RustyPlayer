@@ -37,16 +37,17 @@ pub(crate) fn play_random_song(music_list: &[String], debug_mode: bool /*, confi
 fn random_passer(music_list: &[String], debug_mode: bool, song_history: &mut Vec<Vec<usize>>) {
 
 //    let mut last_paused_state = IS_PAUSED.load(Ordering::SeqCst);
-    //       let current_paused_state = IS_PAUSED.load(Ordering::SeqCst);
-loop {
-    let mut rng = rand::thread_rng();
-    let song_index = rng.gen_range(0..music_list.len());
-    if debug_mode { println!("Number genereated: {}", song_index) }
-    song_history[0].push(song_index);  // Track played songs
-    println!("Song numbers played after finish: {:?}", song_history);
-    music_player(music_list, debug_mode, song_history, song_index/*&mut rng*/);
 
-}
+    let mut song_index = rng.gen_range(0..music_list.len());
+
+    loop {
+        let mut rng = rand::thread_rng();
+        if debug_mode { println!("Number genereated: {}", song_index) }
+        song_history[0].push(song_index);  // Track played songs
+        println!("Song numbers played after finish: {:?}", song_history);
+        music_player(music_list, debug_mode, song_history, song_index/*&mut rng*/);
+
+    }
 }
 
 // while !sink.empty() && !SHOULD_SKIP.load(Ordering::SeqCst) && !SHOULD_PLAY_PREVIOUS.load(Ordering::SeqCst) {
