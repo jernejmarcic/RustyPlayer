@@ -1,5 +1,6 @@
 mod core;
 mod gui;
+mod tui;
 
 use crate::core::{app, auth, mediaKeys};
 use std::sync::Arc;
