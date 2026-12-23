@@ -1,6 +1,6 @@
 [package]
 name = "rustyplayer"
-version = "0.8.0"
+version = "0.10.0"
 edition = "2024"
 authors = ["Jernej Marcic <jernej.marcic@protonmail.com>"]
 license = "GPL-3.0-only"
