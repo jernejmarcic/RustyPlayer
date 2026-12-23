@@ -5359,7 +5359,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rustyplayer"
-version = "0.9.9"
+version = "0.8.0"
 dependencies = [
  "base64 0.23.1",
  "image",
