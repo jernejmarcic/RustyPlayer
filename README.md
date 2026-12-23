@@ -22,23 +22,14 @@ An album, with the queue open:
 
 ## Installation
 
-Download the AppImage or the Flatpak from the [latest release](https://github.com/jernejmarcic/RustyPlayer/releases/latest). Both are for 64-bit PCs (x86_64).
+**[Get the AppImage or the Flatpak from the latest release](https://github.com/jernejmarcic/RustyPlayer/releases/latest)**. The commands to copy and paste are there too, for exactly that version.
 
-### AppImage
-
-```bash
-chmod +x RustyPlayer-*.AppImage
-./RustyPlayer-*.AppImage
-```
-
-### Flatpak
+Or install it with cargo. You need the packages under [Build it yourself](#build-it-yourself) first:
 
 ```bash
-flatpak install --user RustyPlayer-*.flatpak
-flatpak run io.github.jernejmarcic.RustyPlayer
+cargo install --locked --git https://github.com/jernejmarcic/RustyPlayer
+rustyplayer gui
 ```
-
-It needs the Freedesktop runtime from [Flathub](https://flathub.org/setup), and asks to install it if you don't have it.
 
 ### Add your TIDAL client
 
@@ -51,7 +42,7 @@ Client_Secret=your_client_secret
 
 Where it goes:
 
-- AppImage, or built yourself: `~/.config/rustyplayer/.env`
+- AppImage, cargo, or built yourself: `~/.config/rustyplayer/.env`
 - Flatpak: `~/.var/app/io.github.jernejmarcic.RustyPlayer/config/rustyplayer/.env`
 
 ### Build it yourself
