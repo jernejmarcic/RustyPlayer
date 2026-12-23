@@ -14,9 +14,18 @@ export struct Item {
     detail: string, // the grey line under a tile
     meta: string, // "12 TRACKS (53:21)"
     duration: string,
+    seconds: int,
     explicit: bool,
     cover: string,
     bigCover: string,
+}
+
+// Favourite tracks and albums. `version` goes up when one changes, like in Covers
+export global Likes {
+    in-out property <int> version;
+    pure callback has(kind: Kind, id: string, version: int) -> bool;
+    pure callback canChange(kind: Kind, id: string, version: int) -> bool; // false until the favourites are here
+    callback toggle(item: Item);
 }
 
 export component Cover inherits Rectangle {
@@ -44,6 +53,7 @@ export component IconButton inherits Rectangle {
     in property <string> label;
     in property <bool> enabled: true;
     in property <bool> filled; // the white play disc
+    in property <color> colour: #ffffffcc;
     in property <length> size: 34px;
     callback clicked;
     width: root.size;
@@ -59,12 +69,66 @@ export component IconButton inherits Rectangle {
         width: 16px;
         height: 16px;
         source: root.icon;
-        colorize: root.filled ? #000000 : touch.has-hover && root.enabled ? Theme.text : #ffffffcc;
+        colorize: root.filled ? #000000 : touch.has-hover && root.enabled ? Theme.text : root.colour;
     }
     touch := TouchArea {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? pointer : default;
         clicked => { root.clicked(); }
+    }
+}
+
+export component Heart inherits IconButton {
+    in property <Item> item;
+    property <bool> liked: Likes.has(root.item.kind, root.item.id, Likes.version);
+    icon: root.liked ? @image-url("icons/heart-filled.svg") : @image-url("icons/heart-outline-thick.svg");
+    label: root.liked ? "Remove from favourites" : "Add to favourites";
+    colour: root.liked ? Theme.accent : Theme.dim;
+    enabled: Likes.canChange(root.item.kind, root.item.id, Likes.version);
+    clicked => { Likes.toggle(root.item); }
+}
+
+// A line that can be dragged: the song's progress and the volume
+export component Slide inherits Rectangle {
+    in property <float> value; // 0 to 1
+    in property <bool> enabled: true;
+    in property <string> label;
+    out property <float> shown: touch.pressed ? clamp(touch.mouse-x / max(1px, root.width), 0, 1) : clamp(root.value, 0, 1);
+    out property <bool> dragging: touch.pressed;
+    callback moved(float); // while dragging
+    callback released(float);
+    height: 16px;
+    opacity: root.enabled ? 1 : 0.4;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-value: round(root.shown * 100);
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+    accessible-value-step: 5;
+    accessible-action-set-value(text) => { root.released(clamp(text.to-float() / 100, 0, 1)); }
+    accessible-action-increment => { root.released(min(1, root.value + 0.05)); }
+    accessible-action-decrement => { root.released(max(0, root.value - 0.05)); }
+    property <bool> active: root.enabled && (touch.has-hover || touch.pressed);
+    Rectangle { height: 3px; border-radius: 1.5px; background: #ffffff2e; }
+    Rectangle { x: 0; width: parent.width * root.shown; height: 3px; border-radius: 1.5px; background: root.active ? Theme.accent : Theme.text; }
+    Rectangle {
+        visible: root.active;
+        x: parent.width * root.shown - 6px;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: Theme.text;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        moved => { if (self.pressed) { root.moved(root.shown); } }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                root.released(clamp(self.mouse-x / max(1px, root.width), 0, 1));
+            }
+        }
     }
 }
 
@@ -243,6 +307,7 @@ export component TrackRow inherits Rectangle {
     in property <int> number;
     in property <bool> playing;
     callback play;
+    callback addToQueue;
     callback openAlbum;
     callback openArtist;
     height: 56px;
@@ -336,6 +401,11 @@ export component TrackRow inherits Rectangle {
                 font-size: 13px;
                 horizontal-alignment: right;
                 vertical-alignment: center;
+            }
+            HorizontalLayout {
+                spacing: 0px;
+                VerticalLayout { alignment: center; IconButton { size: 30px; icon: @image-url("icons/list-add.svg"); colour: Theme.dim; label: "Add " + root.item.title + " to the queue"; clicked => { root.addToQueue(); } } }
+                VerticalLayout { alignment: center; Heart { size: 30px; item: root.item; } }
             }
         }
     }
