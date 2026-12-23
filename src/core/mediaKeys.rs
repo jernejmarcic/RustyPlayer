@@ -1,4 +1,4 @@
-use crate::app::App;
+use crate::core::app::App;
 use souvlaki::{MediaControlEvent, MediaControls, MediaMetadata, PlatformConfig};
 use std::{error::Error, sync::Arc, time::Duration};
 

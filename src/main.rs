@@ -1,8 +1,7 @@
-mod app;
-mod auth;
+mod core;
 mod gui;
-mod mediaKeys;
 
+use crate::core::{app, auth, mediaKeys};
 use std::sync::Arc;
 
 #[tokio::main]

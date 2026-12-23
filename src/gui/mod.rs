@@ -16,8 +16,8 @@ use tokio::runtime::Handle;
 use tokio::sync::Semaphore;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
-use crate::app::App;
-use crate::auth;
+use crate::core::app::App;
+use crate::core::auth;
 use lyrics::{Line, Lyrics, Timing};
 
 mod lyrics;
