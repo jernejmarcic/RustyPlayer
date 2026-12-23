@@ -10,11 +10,7 @@ pub struct App {
 }
 
 impl App {
-    pub async fn play(
-        &self,
-        trackID: u64,
-        client: TidalClient,
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    pub async fn play(&self, trackID: u64) -> Result<(), Box<dyn std::error::Error>> {
         let source = self
             .client
             .track_rodio_source(trackID, tidalrs::AudioQuality::HiResLossless)
