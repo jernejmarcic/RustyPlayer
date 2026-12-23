@@ -1,4 +1,4 @@
-use std::{collections::VecDeque, sync::Mutex};
+use std::{collections::VecDeque, sync::Mutex, time::Duration};
 use tidalrs::{
     Album, AlbumType, Artist, List, Playlist, ResourceType, SearchQuery, SearchResults,
     TidalClient, Track,
@@ -55,6 +55,25 @@ impl App {
             self.play(trackID).await?;
         }
         return Ok(());
+    }
+
+    // Adds a song to the end of the queue. Doesn't start playing it
+    pub fn addToQueue(&self, trackID: u64) {
+        self.songQueue.lock().unwrap().push_back(trackID);
+    }
+
+    pub fn isPaused(&self) -> bool {
+        self.player.is_paused()
+    }
+
+    // 0.0 is silent, 1.0 is full volume
+    pub fn setVolume(&self, volume: f32) {
+        self.player.set_volume(volume.clamp(0.0, 1.0));
+    }
+
+    // How far into the current song we are
+    pub fn position(&self) -> Duration {
+        self.player.get_pos()
     }
 
     // Takes the logged in client, opens the default speakers and connects a player to them
