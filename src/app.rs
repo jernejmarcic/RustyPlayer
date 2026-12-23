@@ -82,6 +82,11 @@ impl App {
         self.player.is_paused()
     }
 
+    // true when the song has ended and nothing is loaded
+    pub fn isFinished(&self) -> bool {
+        self.player.empty()
+    }
+
     // 0.0 is silent, 1.0 is full volume
     pub fn setVolume(&self, volume: f32) {
         self.player.set_volume(volume.clamp(0.0, 1.0));
@@ -106,6 +111,11 @@ impl App {
     // The songs after the one playing now
     pub fn getQueue(&self) -> Vec<u64> {
         self.songQueue.lock().unwrap().iter().skip(1).copied().collect()
+    }
+
+    // The songs before the one playing now, newest last
+    pub fn getPlayed(&self) -> Vec<u64> {
+        self.playedQueue.lock().unwrap().clone()
     }
 
     // Takes the logged in client, opens the default speakers and connects a player to them
