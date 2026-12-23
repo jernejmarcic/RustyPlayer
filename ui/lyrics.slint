@@ -1,0 +1,140 @@
+// The lyrics page, styled like the High Tide fork's: big lines, the one being sung in white
+
+import { Theme } from "theme.slint";
+import { Pill } from "widgets.slint";
+
+export struct LyricsLine {
+    text: string,
+    start: duration,
+    hasWords: bool,
+}
+
+export component LyricsView inherits Rectangle {
+    in property <[LyricsLine]> lines;
+    in property <bool> timed; // false for plain text: nothing to follow or click
+    in property <int> current;
+    in property <styled-text> sung; // the current line, if it has times per word
+    in property <string> credit;
+    in property <string> message; // shown when there are no lines
+    in property <string> messageDetail;
+    callback seekTo(duration);
+
+    // Scrolled by hand: leave the view alone for a moment
+    property <bool> detached;
+
+    if root.lines.length == 0: VerticalLayout {
+        alignment: center;
+        spacing: 8px;
+        if root.messageDetail != "": Image {
+            height: 72px;
+            source: @image-url("icons/missing-lyrics.svg");
+            image-fit: contain;
+            colorize: Theme.dim;
+        }
+        Text { text: root.message; color: Theme.text; font-size: 22px; font-weight: 700; horizontal-alignment: center; wrap: word-wrap; }
+        if root.messageDetail != "": Text { text: root.messageDetail; color: Theme.dim; horizontal-alignment: center; wrap: word-wrap; }
+    }
+
+    scroller := Flickable {
+        width: 100%;
+        height: 100%;
+        content-width: self.width;
+        content-height: rows.preferred-height;
+        flicked => {
+            if (root.timed) {
+                root.detached = true;
+                follow.restart();
+            }
+        }
+        rows := VerticalLayout {
+            width: parent.width;
+            alignment: start;
+            padding-left: Theme.margin - 12px;
+            padding-right: Theme.margin - 12px;
+            padding-bottom: 40px;
+            for line[i] in root.lines: row := Rectangle {
+                property <bool> now: root.timed && i == root.current;
+                property <bool> showsWords: self.now && line.hasWords;
+                property <length> viewHeight: scroller.height;
+                border-radius: 12px;
+                background: touch.has-hover ? Theme.hover : transparent;
+                accessible-role: button;
+                accessible-enabled: root.timed;
+                accessible-label: line.text;
+                accessible-action-default => { if (root.timed) { root.seekTo(line.start); } }
+
+                function centre(behavior: ScrollBehavior) {
+                    if (self.now && !root.detached) {
+                        scroller.scroll-to({ x: 0px, y: max(0px, self.y + self.height / 2 - scroller.height / 2) }, behavior);
+                    }
+                }
+                changed now => { self.centre(ScrollBehavior.smooth); }
+                changed viewHeight => { self.centre(ScrollBehavior.instant); }
+                property <bool> detached: root.detached;
+                changed detached => { self.centre(ScrollBehavior.smooth); }
+
+                VerticalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    plain := Text {
+                        text: line.text == "" ? "…" : line.text;
+                        opacity: row.showsWords ? 0 : 1;
+                        color: !root.timed ? Theme.text : row.now ? #ffffff : #ffffff73;
+                        font-size: root.timed ? 32px : 21px;
+                        font-weight: 700;
+                        wrap: word-wrap;
+                    }
+                }
+                // Lies exactly over the text above, which keeps the size of the row
+                if row.showsWords: StyledText {
+                    x: 12px;
+                    y: 8px;
+                    width: parent.width - 24px;
+                    height: parent.height - 16px;
+                    text: root.sung;
+                    default-color: #ffffff;
+                    default-font-size: 32px;
+                }
+                touch := TouchArea {
+                    enabled: root.timed;
+                    mouse-cursor: root.timed ? pointer : default;
+                    clicked => {
+                        root.detached = false;
+                        root.seekTo(line.start);
+                    }
+                }
+            }
+        }
+    }
+
+    follow := Timer {
+        interval: 4s;
+        running: root.detached;
+        triggered => { root.detached = false; }
+    }
+
+    // Lyrics of another song start at the top
+    changed lines => {
+        root.detached = false;
+        scroller.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant);
+    }
+
+    if root.detached: Pill {
+        y: parent.height - self.height - 18px;
+        text: "Back to current line";
+        selected: true;
+        clicked => { root.detached = false; }
+    }
+
+    if root.lines.length > 0 && root.credit != "": Rectangle {
+        x: parent.width - self.width - 12px;
+        y: parent.height - self.height - 12px;
+        width: credit.preferred-width + 20px;
+        height: 22px;
+        border-radius: 11px;
+        background: #0000008c;
+        credit := Text { text: root.credit; color: #ffffff99; font-size: 12px; font-weight: 600; }
+    }
+}

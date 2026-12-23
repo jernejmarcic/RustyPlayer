@@ -1,10 +1,11 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, Covers } from "theme.slint";
+import { LyricsLine, LyricsView } from "lyrics.slint";
 import { Kind, Item, Likes, Heart, Slide, Cover, IconButton, Pill, LinkText, ExplicitBadge, TileGrid, TileRow, TrackRow } from "widgets.slint";
 
 export { Theme, Covers, Likes }
 
-export enum Page { home, search, collection, details }
+export enum Page { home, search, collection, details, lyrics }
 
 // A line in the queue panel: a heading, or a song if the heading is empty
 export struct QueueRow {
@@ -114,6 +115,13 @@ export component AppWindow inherits Window {
     property <float> volumeBefore: 1; // what unmuting goes back to
     in property <[QueueRow]> queue;
     in-out property <bool> queueOpen;
+    in property <[LyricsLine]> lyricsLines;
+    in property <bool> lyricsTimed;
+    in property <int> lyricsCurrent;
+    in property <styled-text> lyricsSung;
+    in property <string> lyricsCredit;
+    in property <string> lyricsMessage: "Nothing is playing";
+    in property <string> lyricsMessageDetail;
     in-out property <string> notice; // "Added to the queue", goes away by itself
 
     in-out property <bool> loggedIn;
@@ -132,6 +140,8 @@ export component AppWindow inherits Window {
     callback addToQueue(Item);
     callback jumpTo(int);
     callback seek(float);
+    callback seekTo(duration);
+    callback followLyrics; // many times a second while the lyrics are open
     callback changeVolume(float);
     callback login;
     callback openLink(string);
@@ -153,6 +163,12 @@ export component AppWindow inherits Window {
         interval: 2s;
         running: root.notice != "";
         triggered => { root.notice = ""; }
+    }
+
+    Timer {
+        interval: 33ms;
+        running: root.page == Page.lyrics && root.lyricsTimed;
+        triggered => { root.followLyrics(); }
     }
 
     function showCollection(kind: Kind) {
@@ -337,6 +353,18 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
+                }
+
+                if root.page == Page.lyrics: LyricsView {
+                    vertical-stretch: 1;
+                    lines: root.lyricsLines;
+                    timed: root.lyricsTimed;
+                    current: root.lyricsCurrent;
+                    sung: root.lyricsSung;
+                    credit: root.lyricsCredit;
+                    message: root.lyricsMessage;
+                    messageDetail: root.lyricsMessageDetail;
+                    seekTo(start) => { root.seekTo(start); }
                 }
 
                 if root.page == Page.collection: VerticalLayout {
@@ -530,9 +558,18 @@ export component AppWindow inherits Window {
             }
             HorizontalLayout {
                 x: parent.width - self.width - 20px;
-                width: min(200px, parent.side - 8px);
+                width: min(240px, parent.side - 8px);
                 alignment: end;
                 spacing: 4px;
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        icon: @image-url("icons/chat-bubble-text.svg");
+                        label: root.page == Page.lyrics ? "Close the lyrics" : "Open the lyrics";
+                        colour: root.page == Page.lyrics ? Theme.accent : #ffffffcc;
+                        clicked => { if (root.page == Page.lyrics) { root.back(); } else { root.goTo(Page.lyrics); } }
+                    }
+                }
                 VerticalLayout {
                     alignment: center;
                     IconButton {

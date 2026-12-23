@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use image::imageops::FilterType;
-use slint::{ComponentHandle, Image, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel, Weak};
+use slint::{ComponentHandle, Image, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, StyledText, Timer, TimerMode, VecModel, Weak};
 use tidalrs::{Album, Artist, ArtistSummary, Playlist, Track};
 use tokio::runtime::Handle;
 use tokio::sync::Semaphore;
@@ -18,6 +18,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::app::App;
 use crate::auth;
+use crate::lyrics::{Line, Lyrics, Timing};
 
 slint::include_modules!();
 
@@ -449,6 +450,75 @@ fn queueRows(played: &[u64], now: Option<u64>, upcoming: &[u64]) -> Vec<QueueRow
     rows
 }
 
+// ---------- Lyrics ----------
+
+#[derive(Default)]
+struct ShownLyrics {
+    song: Option<u64>, // whose lyrics are shown or on their way
+    lyrics: Option<Arc<Lyrics>>,
+    sung: Option<(usize, usize, usize, u8)>, // line, bytes sung, bytes with the letter being sung, how far that one is
+}
+
+thread_local! {
+    static LYRICS: RefCell<ShownLyrics> = RefCell::default();
+}
+
+// Slint's markdown would hide or restyle some of these
+fn escaped(text: &str) -> String {
+    text.chars().flat_map(|letter| letter.is_ascii_punctuation().then_some('\\').into_iter().chain([letter])).collect()
+}
+
+// The words still to come are dimmed. The letter being sung lights up in eight steps
+fn sungText(line: &Line, sung: usize, letterEnd: usize, step: u8) -> StyledText {
+    let alpha = 0.45 + 0.55 * step as f32 / 8.0;
+    let part = |text: &str, alpha: f32| match text {
+        "" => String::new(),
+        text => format!("<font color=\"#ffffff{:02x}\">{}</font>", (alpha * 255.0) as u8, escaped(text)),
+    };
+    let (before, letter, after) = (&line.text[..sung], &line.text[sung..letterEnd], &line.text[letterEnd..]);
+    let text = format!("**{}{}{}**", part(before, 1.0), part(letter, alpha), part(after, 0.45));
+    StyledText::from_markdown(&text).unwrap_or_else(|_| StyledText::from_plain_text(&line.text))
+}
+
+fn showLyrics(window: &AppWindow, answer: Result<Option<Arc<Lyrics>>, String>) {
+    let (message, detail) = match &answer {
+        Ok(_) => ("No lyrics", "Lyrics are not available for this song".to_string()),
+        Err(error) => ("Can't get the lyrics", error.clone()),
+    };
+    window.set_lyricsMessage(message.into());
+    window.set_lyricsMessageDetail(detail.into());
+    let lyrics = answer.ok().flatten();
+    let lines = lyrics.iter().flat_map(|lyrics| &lyrics.lines).map(|line| LyricsLine {
+        text: line.text.as_str().into(),
+        start: line.start as i64,
+        hasWords: !line.words.is_empty(),
+    });
+    window.set_lyricsCurrent(0);
+    window.set_lyricsLines(ModelRc::new(VecModel::from(lines.collect::<Vec<_>>())));
+    window.set_lyricsTimed(lyrics.as_ref().is_some_and(|lyrics| lyrics.timing != Timing::None));
+    window.set_lyricsCredit(lyrics.as_ref().map(|lyrics| lyrics.credit.as_str().into()).unwrap_or_default());
+    LYRICS.with_borrow_mut(|shown| (shown.lyrics, shown.sung) = (lyrics, None));
+}
+
+// Shows which line, word, and letter is being sung
+fn followLyrics(window: &AppWindow, position: Duration) {
+    LYRICS.with_borrow_mut(|shown| {
+        let Some(lyrics) = &shown.lyrics else { return };
+        let time = position.as_millis() as u64;
+        let index = lyrics.lineAt(time);
+        let Some(line) = lyrics.lines.get(index) else { return };
+        let (sung, letterEnd, share) = line.sungAt(time);
+        let now = (index, sung, letterEnd, (share * 8.0) as u8);
+        if shown.sung != Some(now) {
+            if !line.words.is_empty() {
+                window.set_lyricsSung(sungText(line, now.1, now.2, now.3));
+            }
+            window.set_lyricsCurrent(index as i32);
+            shown.sung = Some(now);
+        }
+    });
+}
+
 // ---------- Favourites ----------
 
 #[derive(Default)]
@@ -637,7 +707,10 @@ impl Gui {
 
     fn seek(&self, place: f32) {
         let Some(window) = self.window.upgrade() else { return };
-        let position = Duration::from_secs_f32(place.clamp(0.0, 1.0) * window.get_now().seconds as f32);
+        self.seekTo(Duration::from_secs_f32(place.clamp(0.0, 1.0) * window.get_now().seconds as f32));
+    }
+
+    fn seekTo(&self, position: Duration) {
         // Waits for the download if the song isn't there yet, so not on the window's thread
         let (app, window) = (self.app.clone(), self.window.clone());
         self.tasks.spawn_blocking(move || {
@@ -645,6 +718,29 @@ impl Gui {
                 let error = format!("Can't go there in the song: {error}");
                 let _ = window.upgrade_in_event_loop(move |window| window.set_error(error.into()));
             }
+        });
+    }
+
+    // Gets the lyrics of the song playing now, if the lyrics are open and it isn't done yet
+    fn loadLyrics(&self, window: &AppWindow) {
+        let song = self.app.nowPlaying().filter(|_| window.get_page() == Page::Lyrics);
+        if LYRICS.with_borrow(|shown| shown.song == song || (song.is_none() && shown.lyrics.is_some() && self.app.nowPlaying() == shown.song)) {
+            return; // closed lyrics stay, so opening them again is instant
+        }
+        showLyrics(window, Ok(None));
+        LYRICS.with_borrow_mut(|shown| shown.song = song);
+        window.set_lyricsMessageDetail(SharedString::new());
+        let Some(trackID) = song else { return window.set_lyricsMessage("Nothing is playing".into()) };
+        window.set_lyricsMessage("Loading…".into());
+        let (app, window) = (self.app.clone(), self.window.clone());
+        self.tasks.spawn(async move {
+            let answer = app.getLyricsTemp(trackID).await;
+            let _ = window.upgrade_in_event_loop(move |window| {
+                // Another song can be playing by now
+                if LYRICS.with_borrow(|shown| shown.song == Some(trackID)) {
+                    showLyrics(&window, answer);
+                }
+            });
         });
     }
 
@@ -690,6 +786,8 @@ impl Gui {
             showColours(&window);
             *shown = queue;
         }
+
+        self.loadLyrics(&window);
 
         let position = if started { self.app.position() } else { Duration::ZERO };
         window.set_songLoading(loading);
@@ -865,6 +963,16 @@ fn start(window: &AppWindow, app: App) {
     window.on_pause(move || pauseGui.pause());
     let seekGui = gui.clone();
     window.on_seek(move |place| seekGui.seek(place));
+    let seekGui = gui.clone();
+    window.on_seekTo(move |start| seekGui.seekTo(Duration::from_millis(start.max(0) as u64)));
+    let followGui = gui.clone();
+    window.on_followLyrics(move || {
+        if let Some(window) = followGui.window.upgrade()
+            && followGui.status.started.load(Ordering::Relaxed)
+        {
+            followLyrics(&window, followGui.app.position());
+        }
+    });
     let volumeApp = gui.app.clone();
     window.on_changeVolume(move |volume| volumeApp.setVolume(volume));
 
@@ -892,6 +1000,16 @@ mod tests {
         assert_eq!(time(3661), "1:01:01");
         assert_eq!(count(1, "track"), "1 track");
         assert_eq!(count(2, "track"), "2 tracks");
+    }
+
+    #[test]
+    fn lyricsAreNotMarkdown() {
+        let text = "1. *Tin* <b>robots</b> [hum](a) & \\ `x` _y_ #z";
+        assert_eq!(StyledText::from_markdown(&escaped(text)).unwrap(), StyledText::from_plain_text(text));
+        let line = Line { start: 0, text: "(ooh) kettle!".into(), words: Vec::new() };
+        for sung in 0..line.text.len() {
+            assert_ne!(sungText(&line, sung, sung + 1, 3), StyledText::from_plain_text(&line.text));
+        }
     }
 
     #[test]
