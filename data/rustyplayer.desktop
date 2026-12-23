@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=RustyPlayer
+Comment=A TIDAL music player
+Exec=rustyplayer
+Icon=rustyplayer
+StartupWMClass=rustyplayer
+Categories=AudioVideo;Audio;Player;
+Keywords=music;tidal;

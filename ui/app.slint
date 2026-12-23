@@ -72,12 +72,13 @@ component TrackList inherits ListView {
 
 export component AppWindow inherits Window {
     title: "RustyPlayer";
-    icon: @image-url("icons/emblem-music.svg");
+    icon: @image-url("icons/rustyplayer.svg");
     preferred-width: 1280px;
     preferred-height: 800px;
     min-width: 860px;
     min-height: 520px;
-    background: Theme.background;
+    // The cover's colour is mixed in, not laid on top, so the window stays equally see-through
+    background: @linear-gradient(180deg, Theme.wash.mix(#000000, 0.55).with-alpha(Theme.windowAlpha) 0%, Theme.wash.mix(#000000, 0.18).with-alpha(Theme.windowAlpha) 100%);
     default-font-family: "Inter Variable";
     default-font-size: 14px;
 
@@ -159,12 +160,11 @@ export component AppWindow inherits Window {
         root.goTo(Page.collection);
     }
 
-    // The playing song's colour runs through the whole window
-    Rectangle {
-        background: @linear-gradient(180deg, Theme.wash.with-alpha(0.55) 0%, Theme.wash.with-alpha(0.18) 100%);
-    }
 
     VerticalLayout {
+        // Set, so the size of a page never limits the size of the window. With a limit, Hyprland floats it
+        width: 100%;
+        height: 100%;
         HorizontalLayout {
             vertical-stretch: 1;
 
@@ -305,31 +305,36 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                if root.page == Page.home: Flickable {
-                    content-height: rows.preferred-height;
-                    content-width: self.width;
-                    rows := VerticalLayout {
-                        width: parent.width;
-                        spacing: 28px;
-                        padding-top: 8px;
-                        padding-bottom: 20px;
-                        TileRow {
-                            title: "Your albums";
-                            items: root.myAlbums;
-                            open(item) => { root.open(item); }
-                            viewAll => { root.showCollection(Kind.album); }
-                        }
-                        TileRow {
-                            title: "Your playlists";
-                            items: root.myPlaylists;
-                            open(item) => { root.open(item); }
-                            viewAll => { root.showCollection(Kind.playlist); }
-                        }
-                        TileRow {
-                            title: "Your artists";
-                            items: root.myArtists;
-                            open(item) => { root.open(item); }
-                            viewAll => { root.showCollection(Kind.artist); }
+                if root.page == Page.home: Rectangle {
+                    vertical-stretch: 1;
+                    Flickable {
+                        width: 100%;
+                        height: 100%;
+                        content-height: rows.preferred-height;
+                        content-width: self.width;
+                        rows := VerticalLayout {
+                            width: parent.width;
+                            spacing: 28px;
+                            padding-top: 8px;
+                            padding-bottom: 20px;
+                            TileRow {
+                                title: "Your albums";
+                                items: root.myAlbums;
+                                open(item) => { root.open(item); }
+                                viewAll => { root.showCollection(Kind.album); }
+                            }
+                            TileRow {
+                                title: "Your playlists";
+                                items: root.myPlaylists;
+                                open(item) => { root.open(item); }
+                                viewAll => { root.showCollection(Kind.playlist); }
+                            }
+                            TileRow {
+                                title: "Your artists";
+                                items: root.myArtists;
+                                open(item) => { root.open(item); }
+                                viewAll => { root.showCollection(Kind.artist); }
+                            }
                         }
                     }
                 }
@@ -454,8 +459,7 @@ export component AppWindow inherits Window {
         // ---------- Player bar ----------
         Rectangle {
             height: 84px;
-            background: Theme.bar;
-            Rectangle { background: @linear-gradient(90deg, Theme.wash.with-alpha(0.55) 0%, Theme.wash.with-alpha(0) 60%); }
+            background: @linear-gradient(90deg, Theme.wash.mix(Theme.bar, 0.55).with-alpha(Theme.layerAlpha) 0%, Theme.bar.with-alpha(Theme.layerAlpha) 60%);
             Rectangle { y: 0; height: 1px; background: Theme.line; }
 
             property <length> side: (self.width - centre.width) / 2 - 24px;
@@ -610,7 +614,7 @@ export component AppWindow inherits Window {
 
     // ---------- Login screen ----------
     if !root.loggedIn: Rectangle {
-        background: Theme.background;
+        background: #000000; // solid: the empty pages are behind it
         TouchArea {}
         VerticalLayout {
             alignment: center;
