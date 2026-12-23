@@ -58,4 +58,5 @@ jobs:
         run: |
           mv built/*.AppImage .
           sha256sum RustyPlayer-*.AppImage RustyPlayer-*.flatpak > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --draft --title "RustyPlayer ${GITHUB_REF_NAME#v}" --generate-notes RustyPlayer-*.AppImage RustyPlayer-*.flatpak SHA256SUMS
+          sh data/install-notes.sh "${GITHUB_REF_NAME#v}" > notes.md
+          gh release create "$GITHUB_REF_NAME" --draft --title "RustyPlayer ${GITHUB_REF_NAME#v}" --notes-file notes.md --generate-notes RustyPlayer-*.AppImage RustyPlayer-*.flatpak SHA256SUMS
