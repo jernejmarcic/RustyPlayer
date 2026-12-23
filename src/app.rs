@@ -1,3 +1,4 @@
+use std::{collections::VecDeque, sync::Mutex, time::Duration};
 use tidalrs::{
     Album, AlbumType, Artist, List, Playlist, ResourceType, SearchQuery, SearchResults,
     TidalClient, Track,
@@ -7,6 +8,8 @@ pub struct App {
     client: TidalClient,               // TIDAL: search, favourites
     player: rodio::Player,             // the queue: play, pause, skip
     _speakers: rodio::MixerDeviceSink, // must stay alive, or the sound stops
+    songQueue: Mutex<VecDeque<u64>>,   // quque of songs, 0th is the one playing right now
+    playedQueue: Mutex<Vec<u64>>,      // newest last
 }
 
 impl App {
@@ -20,12 +23,57 @@ impl App {
     }
 
     pub async fn pause(&self) {
+        if !self.player.is_paused() {
+            self.player.pause()
+        } else {
+            self.player.play();
+        }
     }
 
-    pub async fn next(&self) {
+    pub async fn next(&self) -> Result<(), Box<dyn std::error::Error>> {
+        let finished = self.songQueue.lock().unwrap().pop_front(); // take out the old song
+        let upcoming = self.songQueue.lock().unwrap().front().copied(); // the new first song
+
+        if let Some(trackID) = finished {
+            self.playedQueue.lock().unwrap().push(trackID);
+        }
+
+        self.player.stop();
+        if let Some(trackID) = upcoming {
+            self.play(trackID).await?;
+        }
+        return Ok(());
     }
 
-    pub async fn prev(&self) {
+    pub async fn prev(&self) -> Result<(), Box<dyn std::error::Error>> {
+        let previous = self.playedQueue.lock().unwrap().pop(); // the song before this one
+
+        // Nothing played before: leave the current song playing
+        if let Some(trackID) = previous {
+            self.songQueue.lock().unwrap().push_front(trackID); // it's the first song again
+            self.player.stop();
+            self.play(trackID).await?;
+        }
+        return Ok(());
+    }
+
+    // Adds a song to the end of the queue. Doesn't start playing it
+    pub fn addToQueue(&self, trackID: u64) {
+        self.songQueue.lock().unwrap().push_back(trackID);
+    }
+
+    pub fn isPaused(&self) -> bool {
+        self.player.is_paused()
+    }
+
+    // 0.0 is silent, 1.0 is full volume
+    pub fn setVolume(&self, volume: f32) {
+        self.player.set_volume(volume.clamp(0.0, 1.0));
+    }
+
+    // How far into the current song we are
+    pub fn position(&self) -> Duration {
+        self.player.get_pos()
     }
 
     // Takes the logged in client, opens the default speakers and connects a player to them
@@ -36,6 +84,8 @@ impl App {
             client,
             player,
             _speakers: speakers,
+            songQueue: Mutex::new(VecDeque::new()),
+            playedQueue: Mutex::new(Vec::new()),
         })
     }
 
@@ -150,8 +200,6 @@ impl App {
     pub async fn removeFavouriteArtist(&self, artistID: u64) -> Result<(), tidalrs::Error> {
         self.client.remove_favorite_artist(artistID).await
     }
-
-    // ---------- Playlists (their ID is text, the uuid field, not a number) ----------
 
     pub async fn getMyPlaylists(&self) -> Result<Vec<Playlist>, tidalrs::Error> {
         getAllPages(|offset| self.client.user_playlists(Some(offset), Some(PAGE_SIZE))).await
