@@ -1,7 +1,9 @@
 // Colours and sizes from the High Tide fork (data/style.css, docs/DESIGN-tidal.md)
 
 export global Theme {
-    out property <color> background: #000000;
+    // See-through like the fork at 38%: Hyprland blurs what is behind the window
+    out property <float> windowAlpha: 0.62;
+    out property <float> layerAlpha: 0.3; // the player bar, on top of the window
     out property <color> text: #ffffff;
     out property <color> dim: #ffffff8c; // artists, albums, everything secondary
     out property <color> faint: #ffffff14; // the open page in the sidebar, chips

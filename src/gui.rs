@@ -713,6 +713,7 @@ fn currentPlace(window: &AppWindow) -> Place {
 // Opens the window and returns when it's closed. Has to run on the main thread, inside tokio.
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let window = AppWindow::new()?;
+    slint::set_xdg_app_id("rustyplayer")?; // the name the desktop knows the window by
     if auth::isLoggedIn() {
         match auth::getOldAuth().and_then(App::new) {
             Ok(app) => start(&window, app),
