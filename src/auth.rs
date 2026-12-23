@@ -1,5 +1,5 @@
 use std::{env, error::Error, fs::{self, File}, io::prelude::*, path::PathBuf, sync::{Arc, LazyLock}};
-use tidalrs::{Authz, TidalClient};
+use tidalrs::{Authz, DeviceAuthorizationResponse, TidalClient};
 
 // ~/.config/rustyplayer (or $XDG_CONFIG_HOME/rustyplayer), worked out once on first use
 static CONFIG_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
@@ -11,11 +11,15 @@ static CONFIG_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
 
 // Fetches the old client if you logged in before, otherwise logs in and saves it
 pub async fn login() -> Result<TidalClient, Box<dyn Error>> {
-    if CONFIG_DIR.join("authz.json").exists() {
+    if isLoggedIn() {
         getOldAuth()
     } else {
         getNewAuth().await
     }
+}
+
+pub fn isLoggedIn() -> bool {
+    CONFIG_DIR.join("authz.json").exists()
 }
 
 enum Client {
@@ -32,7 +36,17 @@ fn getClient(client: Client) -> Result<String, Box<dyn std::error::Error>> {
     return Ok(pair.map(|(_, v)| v).ok_or("missing key in .env")?.to_string())
 }
 
+// Logs in from the terminal
 async fn getNewAuth() -> Result<TidalClient, Box<dyn Error>>{
+    let (client, device_auth) = startLogin().await?;
+    println!("Visit: {}", device_auth.url);
+    println!("Enter code: {}", device_auth.user_code);
+    finishLogin(&client, &device_auth).await?;
+    return Ok(client);
+}
+
+// Gives the link (.url) and the code (.user_code) to show
+pub async fn startLogin() -> Result<(TidalClient, DeviceAuthorizationResponse), Box<dyn Error>> {
     // Create a client with your Tidal client ID and secret
     let clientID = getClient(Client::ID)?;
     let clientSecret = getClient(Client::Secret)?;
@@ -40,9 +54,11 @@ async fn getNewAuth() -> Result<TidalClient, Box<dyn Error>>{
         .with_client_secret(clientSecret);
     // Authenticate using device flow
     let device_auth = client.device_authorization().await?;
-    println!("Visit: {}", device_auth.url);
-    println!("Enter code: {}", device_auth.user_code);
-    
+    return Ok((client, device_auth));
+}
+
+// Waits until the login is approved in the browser, then saves it
+pub async fn finishLogin(client: &TidalClient, device_auth: &DeviceAuthorizationResponse) -> Result<(), Box<dyn Error>> {
     client
         .wait_for_authorization(
             &device_auth.device_code,
@@ -51,9 +67,7 @@ async fn getNewAuth() -> Result<TidalClient, Box<dyn Error>>{
         )
         .await?;
 
-    createAuth(&client)?;
-    return Ok(client);
-
+    return createAuth(client);
 }
 
 fn createAuth(client: &TidalClient) -> Result<(), Box<dyn std::error::Error>> {
@@ -65,7 +79,7 @@ fn createAuth(client: &TidalClient) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn getOldAuth() -> Result<TidalClient, Box<dyn std::error::Error>> {
+pub fn getOldAuth() -> Result<TidalClient, Box<dyn std::error::Error>> {
     
     let text = fs::read_to_string(CONFIG_DIR.join("authz.json"))?;
     let authz: Authz = serde_json::from_str(&text)?;
