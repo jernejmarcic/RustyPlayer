@@ -2,22 +2,27 @@
 
 ## Core (what the GUI is waiting for)
 
-- [ ] `play` should replace the current song. Now it waits behind it, while the GUI already shows the new one
-- [ ] `pause`, `next`, `prev`: the buttons already call them, but they are empty
-- [ ] `resume` and `isPaused`: play/pause button
-- [ ] `nowPlaying`: replaces the GUI's own guess (the last song clicked)
-- [ ] `position` and `seek`: progress bar
-- [ ] `setVolume`: volume button
-- [ ] `playTracks`: Play button on albums and playlists
-- [ ] `getQueue`: queue button
-- [ ] Login that returns the link instead of printing it: login screen
+- [ ] Start the next song when one ends. The GUI does it now, with `isSilentTemp`. Remove that
+      in the same change, or songs will be skipped
+- [ ] The same guard against quick clicks for the TUI and media keys: `play` starts every song that
+      finishes loading, also when something newer was clicked. The GUI has its own (`runCommands`)
+- [ ] Media keys. They have to go through that guard too: if they call `next` directly, the GUI
+      sees a silent player while the song loads and skips one more
+- [ ] `getPlayed`: replaces `getPlayedTemp`
 - [ ] Read `.env` from the config folder, so the app also starts outside the project folder
+- [ ] Save the refreshed login (`with_authz_refresh_callback`)
 
 ## GUI
 
 - [x] Sidebar, player bar, covers, colours from the cover
 - [x] Home, search, collection, album, playlist, and artist pages
-- [ ] Turn on each greyed out control when the core has it
-- [ ] Add and remove favourites (heart), edit playlists
-- [ ] Queue panel and big now-playing view
-- [ ] Login screen
+- [x] Play a list from any song, play/pause, next, previous, progress, seeking, and volume
+- [x] Queue panel, add to queue
+- [x] Hearts for tracks and albums
+- [x] Login screen
+- [ ] Hearts for artists, edit playlists
+- [ ] Remove from the queue, shuffle, repeat
+- [ ] Big now-playing view
+- [ ] Remember the volume
+
+tidalrs has no lyrics, so there are none.
