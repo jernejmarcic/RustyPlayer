@@ -3,14 +3,15 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use image::imageops::FilterType;
-use slint::{ComponentHandle, Image, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, StyledText, Timer, TimerMode, VecModel, Weak};
+use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, StyledText, Timer, TimerMode, VecModel, Weak};
 use tidalrs::{Album, Artist, ArtistSummary, Playlist, Track};
 use tokio::runtime::Handle;
 use tokio::sync::Semaphore;
@@ -25,6 +26,8 @@ mod lyrics;
 slint::include_modules!();
 
 const COVERS_IN_MEMORY: usize = 500;
+const COVERS_ON_DISK: usize = 3000; // about 100 MB
+const SHOW_COVERS_EVERY: Duration = Duration::from_millis(50);
 const DOWNLOADS_AT_ONCE: usize = 6;
 const REFRESH_EVERY: Duration = Duration::from_millis(200);
 
@@ -229,85 +232,148 @@ fn slintColour(colour: Colour) -> slint::Color {
 
 // ---------- Covers ----------
 
-struct DownloadedCover {
-    picture: SharedPixelBuffer<Rgb8Pixel>,
+// The same cover is a different picture in another size, or with rounder corners (both in screen pixels)
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct CoverKey {
+    urls: SharedString,
+    size: u32,
+    corner: u32,
+}
+
+struct LoadedCover {
+    picture: SharedPixelBuffer<Rgba8Pixel>,
     wash: Colour,
     accent: Colour,
 }
 
-struct SavedCover {
-    image: Image, // empty while it downloads, or if it couldn't
-    colours: Option<(Colour, Colour)>,
-}
-
 #[derive(Default)]
 struct CoverCache {
-    covers: HashMap<SharedString, SavedCover>,
-    order: VecDeque<SharedString>, // oldest first
+    images: HashMap<CoverKey, Image>, // empty while it loads, or if it couldn't
+    order: VecDeque<CoverKey>,        // oldest first
+    colours: HashMap<SharedString, (Colour, Colour)>,
 }
 
 thread_local! {
     // Images can only be used on the window's thread, so the cache lives there
     static COVERS: RefCell<CoverCache> = RefCell::default();
+    // Shows the covers that arrived. Drawing once for many covers is much cheaper than once for each
+    static SHOW_COVERS: Timer = Timer::default();
 }
 
-async fn downloadCover(http: reqwest::Client, urls: String) -> Result<DownloadedCover, Box<dyn std::error::Error + Send + Sync>> {
+fn coverDir() -> Option<PathBuf> {
+    let cache = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".cache")))?;
+    Some(cache.join("rustyplayer/covers"))
+}
+
+// Only keeps the newest covers on disk
+fn cleanCoverDir() {
+    let Some(files) = coverDir().and_then(|dir| std::fs::read_dir(dir).ok()) else { return };
+    let mut files: Vec<_> = files.flatten().filter_map(|file| Some((file.metadata().ok()?.modified().ok()?, file.path()))).collect();
+    files.sort_unstable_by(|a, b| b.cmp(a));
+    for (_, path) in files.iter().skip(COVERS_ON_DISK) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+// From the disk, or from TIDAL if it's not there yet. A cover's address never gets another picture.
+async fn coverBytes(http: &reqwest::Client, url: &str) -> Option<Vec<u8>> {
+    let file = coverDir().map(|dir| dir.join(url.trim_start_matches("https://resources.tidal.com/images/").replace('/', "-")));
+    if let Some(file) = &file
+        && let Ok(bytes) = tokio::fs::read(file).await
+    {
+        return Some(bytes);
+    }
+    let answer = http.get(url).send().await.ok().filter(|answer| answer.status().is_success())?;
+    let bytes = answer.bytes().await.ok()?.to_vec();
+    if let Some(file) = file {
+        // Written under another name first, so nobody reads half a picture. Not saving it is fine too
+        static NUMBER: AtomicUsize = AtomicUsize::new(0);
+        let unfinished = file.with_extension(format!("{}-{}.part", std::process::id(), NUMBER.fetch_add(1, Ordering::Relaxed)));
+        if tokio::fs::write(&unfinished, &bytes).await.is_ok() {
+            let _ = tokio::fs::rename(&unfinished, &file).await;
+        }
+    }
+    Some(bytes)
+}
+
+// Makes the corners see-through. Much cheaper than letting the window cut them on every drawing
+fn roundCorners(picture: &mut image::RgbaImage, corner: u32) {
+    let (size, radius) = (picture.width(), corner as f32);
+    for y in 0..corner.min(size) {
+        for x in 0..corner.min(size) {
+            let distance = (radius - x as f32 - 0.5).hypot(radius - y as f32 - 0.5);
+            let alpha = ((radius - distance + 0.5).clamp(0.0, 1.0) * 255.0) as u8;
+            for (x, y) in [(x, y), (size - 1 - x, y), (x, size - 1 - y), (size - 1 - x, size - 1 - y)] {
+                let pixel = picture.get_pixel_mut(x, y);
+                pixel.0[3] = pixel.0[3].min(alpha);
+            }
+        }
+    }
+}
+
+async fn loadCover(http: reqwest::Client, key: CoverKey) -> Option<LoadedCover> {
     let mut found = None;
-    for url in urls.split(' ') {
-        let answer = http.get(url).send().await?;
-        if answer.status().is_success() {
-            found = Some(answer.bytes().await?);
+    for url in key.urls.split(' ') {
+        found = coverBytes(&http, url).await;
+        if found.is_some() {
             break;
         }
     }
-    let bytes = found.ok_or("no cover")?;
+    let bytes = found?;
     tokio::task::spawn_blocking(move || {
-        let picture = image::load_from_memory(&bytes)?;
+        let picture = image::load_from_memory(&bytes).ok()?;
         let small = picture.resize_exact(32, 32, FilterType::Triangle).to_rgb8();
         let pixels: Vec<Colour> = small.pixels().map(|pixel| pixel.0.map(|part| part as f32 / 255.0)).collect();
         let (wash, accent) = coverColours(&pixels);
-        let picture = picture.to_rgb8();
+        let mut picture = picture.resize_to_fill(key.size, key.size, FilterType::Triangle).into_rgba8();
+        roundCorners(&mut picture, key.corner);
         let picture = SharedPixelBuffer::clone_from_slice(picture.as_raw(), picture.width(), picture.height());
-        Ok(DownloadedCover { picture, wash, accent })
+        Some(LoadedCover { picture, wash, accent })
     })
-    .await?
+    .await
+    .ok()?
 }
 
-// Gives the cover if it's here, otherwise an empty picture, and starts downloading it
-fn getCover(url: SharedString, window: &Weak<AppWindow>, tasks: &Handle, http: &reqwest::Client, downloads: &Arc<Semaphore>) -> Image {
-    if url.is_empty() {
+// Gives the cover if it's here, otherwise an empty picture, and starts loading it
+fn getCover(key: CoverKey, window: &Weak<AppWindow>, tasks: &Handle, http: &reqwest::Client, downloads: &Arc<Semaphore>) -> Image {
+    if key.urls.is_empty() || key.size == 0 {
         return Image::default();
     }
-    let saved = COVERS.with_borrow(|cache| cache.covers.get(&url).map(|cover| cover.image.clone()));
-    if let Some(image) = saved {
+    if let Some(image) = COVERS.with_borrow(|cache| cache.images.get(&key).cloned()) {
         return image;
     }
     COVERS.with_borrow_mut(|cache| {
-        cache.covers.insert(url.clone(), SavedCover { image: Image::default(), colours: None });
-        cache.order.push_back(url.clone());
+        cache.images.insert(key.clone(), Image::default());
+        cache.order.push_back(key.clone());
         if cache.order.len() > COVERS_IN_MEMORY
             && let Some(oldest) = cache.order.pop_front()
         {
-            cache.covers.remove(&oldest);
+            cache.images.remove(&oldest);
         }
     });
     let (window, http, downloads) = (window.clone(), http.clone(), downloads.clone());
     tasks.spawn(async move {
         let _turn = downloads.acquire().await;
         // A cover that can't be loaded keeps the music note, it's not worth an error message
-        let Ok(cover) = downloadCover(http, url.to_string()).await else { return };
+        let Some(cover) = loadCover(http, key.clone()).await else { return };
         let _ = window.upgrade_in_event_loop(move |window| {
             COVERS.with_borrow_mut(|cache| {
-                if let Some(saved) = cache.covers.get_mut(&url) {
-                    saved.image = Image::from_rgb8(cover.picture);
-                    saved.colours = Some((cover.wash, cover.accent));
+                cache.colours.insert(key.urls.clone(), (cover.wash, cover.accent));
+                if let Some(image) = cache.images.get_mut(&key) {
+                    *image = Image::from_rgba8(cover.picture);
                 }
             });
-            if window.get_now().cover == url {
+            if window.get_now().cover == key.urls {
                 showColours(&window);
             }
-            let covers = window.global::<Covers>();
-            covers.set_version(covers.get_version().wrapping_add(1));
+            SHOW_COVERS.with(|timer| {
+                if !timer.running() {
+                    timer.start(TimerMode::SingleShot, SHOW_COVERS_EVERY, move || {
+                        let covers = window.global::<Covers>();
+                        covers.set_version(covers.get_version().wrapping_add(1));
+                    });
+                }
+            });
         });
     });
     Image::default()
@@ -315,7 +381,7 @@ fn getCover(url: SharedString, window: &Weak<AppWindow>, tasks: &Handle, http: &
 
 // Colours the window like the playing song's cover, if that has arrived
 fn showColours(window: &AppWindow) {
-    let colours = COVERS.with_borrow(|cache| cache.covers.get(&window.get_now().cover).and_then(|cover| cover.colours));
+    let colours = COVERS.with_borrow(|cache| cache.colours.get(&window.get_now().cover).copied());
     if let Some((wash, accent)) = colours {
         let theme = window.global::<Theme>();
         theme.set_wash(slintColour(wash));
@@ -795,7 +861,8 @@ impl Gui {
         window.set_songLoading(loading);
         window.set_playing((started || loading) && !self.app.isPaused());
         window.set_positionText(time(position.as_secs() as u32).into());
-        window.set_progress(position.as_secs_f32() / window.get_now().seconds.max(1) as f32);
+        // Whole seconds, like the text: anything finer draws the window again without a visible change
+        window.set_progress(position.as_secs() as f32 / window.get_now().seconds.max(1) as f32);
     }
 }
 
@@ -878,7 +945,13 @@ fn start(window: &AppWindow, app: App) {
     let http = reqwest::Client::new();
     let downloads = Arc::new(Semaphore::new(DOWNLOADS_AT_ONCE));
     let coverGui = gui.clone();
-    window.global::<Covers>().on_get(move |url, _version| getCover(url, &coverGui.window, &coverGui.tasks, &http, &downloads));
+    gui.tasks.spawn_blocking(|| {
+        if let Some(dir) = coverDir() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        cleanCoverDir();
+    });
+    window.global::<Covers>().on_get(move |urls, size, corner, _version| getCover(CoverKey { urls, size: size.max(0) as u32, corner: corner.max(0) as u32 }, &coverGui.window, &coverGui.tasks, &http, &downloads));
 
     let history: Rc<RefCell<Vec<Place>>> = Rc::default();
     let remember = {
@@ -995,6 +1068,19 @@ fn start(window: &AppWindow, app: App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cornersAreSeeThrough() {
+        let alphas = |corner| {
+            let mut picture = image::RgbaImage::from_pixel(20, 20, image::Rgba([255; 4]));
+            roundCorners(&mut picture, corner);
+            [(0, 0), (19, 0), (0, 19), (19, 19), (10, 0), (10, 10)].map(|(x, y)| picture.get_pixel(x, y).0[3])
+        };
+        assert_eq!(alphas(5), [0, 0, 0, 0, 255, 255]);
+        assert_eq!(alphas(0), [255; 6]);
+        let circle = alphas(10);
+        assert_eq!((circle[0], circle[3], circle[5]), (0, 0, 255));
+    }
 
     #[test]
     fn times() {

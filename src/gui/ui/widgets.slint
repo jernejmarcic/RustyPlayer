@@ -32,8 +32,7 @@ export component Cover inherits Rectangle {
     in property <string> url;
     in property <bool> round;
     border-radius: root.round ? self.width / 2 : 6px;
-    clip: true;
-    background: Theme.tile;
+    background: picture.source.width == 0 ? Theme.tile : transparent;
     if picture.source.width == 0: Image {
         width: parent.width * 0.35;
         height: self.width;
@@ -44,7 +43,7 @@ export component Cover inherits Rectangle {
         width: 100%;
         height: 100%;
         image-fit: cover;
-        source: Covers.get(root.url, Covers.version);
+        source: Covers.get(root.url, ceil(root.width / 1phx), Math.round(root.border-radius / 1phx), Covers.version);
     }
 }
 
@@ -211,7 +210,7 @@ export component Tile inherits Rectangle {
         height: self.width;
         url: root.item.cover;
         round: root.item.kind == Kind.artist;
-        Rectangle { background: touch.has-hover ? #00000040 : transparent; }
+        Rectangle { border-radius: parent.border-radius; background: touch.has-hover ? #00000040 : transparent; }
     }
     HorizontalLayout {
         x: 0;
@@ -257,11 +256,16 @@ export component TileGrid inherits Flickable {
     property <length> step: (root.space - Theme.tileSize) / (root.columns - 1);
     content-width: self.width;
     content-height: ceil(root.items.length / root.columns) * (Theme.tileSize + 68px) + 20px;
-    for item[i] in root.items: Tile {
+    for item[i] in root.items: Rectangle {
         x: Theme.margin + mod(i, root.columns) * root.step;
         y: floor(i / root.columns) * (Theme.tileSize + 68px);
-        item: item;
-        open => { root.open(item); }
+        width: Theme.tileSize;
+        height: Theme.tileSize + 48px;
+        // Only the tiles on the screen exist, and one more on each side
+        if self.y + root.content-y > -2 * self.height && self.y + root.content-y < root.height + self.height: Tile {
+            item: item;
+            open => { root.open(item); }
+        }
     }
 }
 
@@ -289,15 +293,20 @@ export component TileRow inherits VerticalLayout {
             clicked => { root.viewAll(); }
         }
     }
-    Flickable {
+    row := Flickable {
         height: Theme.tileSize + 48px;
         content-width: root.items.length * (Theme.tileSize + 16px) - 16px + 2 * Theme.margin;
         content-height: self.height;
-        for item[i] in root.items: Tile {
+        for item[i] in root.items: Rectangle {
             x: Theme.margin + i * (Theme.tileSize + 16px);
             y: 0;
-            item: item;
-            open => { root.open(item); }
+            width: Theme.tileSize;
+            height: row.height;
+            // Only the tiles on the screen exist, and one more on each side
+            if self.x + row.content-x > -2 * self.width && self.x + row.content-x < row.width + self.width: Tile {
+                item: item;
+                open => { root.open(item); }
+            }
         }
     }
 }
@@ -343,6 +352,7 @@ export component TrackRow inherits Rectangle {
                     url: root.item.cover;
                     Rectangle {
                         visible: touch.has-hover || playTouch.has-hover;
+                        border-radius: parent.border-radius;
                         background: #00000099;
                         Image {
                             width: 16px;

@@ -25,5 +25,6 @@ export global Theme {
 // which makes every visible cover ask again.
 export global Covers {
     in-out property <int> version;
-    pure callback get(url: string, version: int) -> image;
+    // size and corner are in screen pixels
+    pure callback get(url: string, size: int, corner: int, version: int) -> image;
 }
