@@ -4,6 +4,8 @@ use tidalrs::{
     TidalClient, Track,
 };
 
+mod temp;
+
 pub struct App {
     client: TidalClient,               // TIDAL: search, favourites
     player: rodio::Player,             // the queue: play, pause, skip

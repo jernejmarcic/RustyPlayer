@@ -1,11 +1,18 @@
 mod app;
 mod auth;
+mod gui;
+mod lyrics;
 mod mediaKeys;
 
 use std::sync::Arc;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // cargo run -- gui
+    if std::env::args().nth(1).as_deref() == Some("gui") {
+        return gui::run();
+    }
+
     let client = auth::login().await?;
     let app = Arc::new(app::App::new(client)?);
     let mut controls = mediaKeys::start(app.clone())?;

@@ -1,0 +1,29 @@
+// Colours and sizes from the High Tide fork (data/style.css, docs/DESIGN-tidal.md)
+
+export global Theme {
+    // See-through like the fork at 38%: Hyprland blurs what is behind the window
+    out property <float> windowAlpha: 0.62;
+    out property <float> layerAlpha: 0.3; // the player bar, on top of the window
+    out property <color> text: #ffffff;
+    out property <color> dim: #ffffff8c; // artists, albums, everything secondary
+    out property <color> faint: #ffffff14; // the open page in the sidebar, chips
+    out property <color> hover: #ffffff0f;
+    out property <color> line: #ffffff12;
+    out property <color> bar: #0b0b0b;
+    out property <color> tile: #161616;
+    out property <color> error: #93000a;
+
+    // From the cover of the playing song, set by gui.rs
+    in-out property <color> wash: #000000;
+    in-out property <color> accent: #33e0c0;
+
+    out property <length> tileSize: 160px;
+    out property <length> margin: 28px;
+}
+
+// Covers load when something on screen asks for them. `version` goes up when one arrives,
+// which makes every visible cover ask again.
+export global Covers {
+    in-out property <int> version;
+    pure callback get(url: string, version: int) -> image;
+}

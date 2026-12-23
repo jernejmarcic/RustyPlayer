@@ -1,0 +1,412 @@
+import { Theme, Covers } from "theme.slint";
+
+export enum Kind { track, album, artist, playlist }
+
+// One song, album, artist, or playlist
+export struct Item {
+    kind: Kind,
+    id: string, // text, because TIDAL's numbers can outgrow Slint's int
+    title: string,
+    artist: string,
+    artistID: string,
+    album: string,
+    albumID: string,
+    detail: string, // the grey line under a tile
+    meta: string, // "12 TRACKS (53:21)"
+    duration: string,
+    seconds: int,
+    explicit: bool,
+    cover: string,
+    bigCover: string,
+}
+
+// Favourite tracks and albums. `version` goes up when one changes, like in Covers
+export global Likes {
+    in-out property <int> version;
+    pure callback has(kind: Kind, id: string, version: int) -> bool;
+    pure callback canChange(kind: Kind, id: string, version: int) -> bool; // false until the favourites are here
+    callback toggle(item: Item);
+}
+
+export component Cover inherits Rectangle {
+    in property <string> url;
+    in property <bool> round;
+    border-radius: root.round ? self.width / 2 : 6px;
+    clip: true;
+    background: Theme.tile;
+    if picture.source.width == 0: Image {
+        width: parent.width * 0.35;
+        height: self.width;
+        source: @image-url("icons/emblem-music.svg");
+        colorize: #ffffff40;
+    }
+    picture := Image {
+        width: 100%;
+        height: 100%;
+        image-fit: cover;
+        source: Covers.get(root.url, Covers.version);
+    }
+}
+
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <bool> filled; // the white play disc
+    in property <color> colour: #ffffffcc;
+    in property <length> size: 34px;
+    callback clicked;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2;
+    background: root.filled ? (touch.has-hover && root.enabled ? #e6e6e6 : #ffffff) : touch.has-hover && root.enabled ? Theme.hover : transparent;
+    opacity: root.enabled ? 1 : 0.3;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    Image {
+        width: 16px;
+        height: 16px;
+        source: root.icon;
+        colorize: root.filled ? #000000 : touch.has-hover && root.enabled ? Theme.text : root.colour;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Heart inherits IconButton {
+    in property <Item> item;
+    property <bool> liked: Likes.has(root.item.kind, root.item.id, Likes.version);
+    icon: root.liked ? @image-url("icons/heart-filled.svg") : @image-url("icons/heart-outline-thick.svg");
+    label: root.liked ? "Remove from favourites" : "Add to favourites";
+    colour: root.liked ? Theme.accent : Theme.dim;
+    enabled: Likes.canChange(root.item.kind, root.item.id, Likes.version);
+    clicked => { Likes.toggle(root.item); }
+}
+
+// A line that can be dragged: the song's progress and the volume
+export component Slide inherits Rectangle {
+    in property <float> value; // 0 to 1
+    in property <bool> enabled: true;
+    in property <string> label;
+    out property <float> shown: touch.pressed ? clamp(touch.mouse-x / max(1px, root.width), 0, 1) : clamp(root.value, 0, 1);
+    out property <bool> dragging: touch.pressed;
+    callback moved(float); // while dragging
+    callback released(float);
+    height: 16px;
+    opacity: root.enabled ? 1 : 0.4;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-value: round(root.shown * 100);
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+    accessible-value-step: 5;
+    accessible-action-set-value(text) => { root.released(clamp(text.to-float() / 100, 0, 1)); }
+    accessible-action-increment => { root.released(min(1, root.value + 0.05)); }
+    accessible-action-decrement => { root.released(max(0, root.value - 0.05)); }
+    property <bool> active: root.enabled && (touch.has-hover || touch.pressed);
+    Rectangle { height: 3px; border-radius: 1.5px; background: #ffffff2e; }
+    Rectangle { x: 0; width: parent.width * root.shown; height: 3px; border-radius: 1.5px; background: root.active ? Theme.accent : Theme.text; }
+    Rectangle {
+        visible: root.active;
+        x: parent.width * root.shown - 6px;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: Theme.text;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        moved => { if (self.pressed) { root.moved(root.shown); } }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                root.released(clamp(self.mouse-x / max(1px, root.width), 0, 1));
+            }
+        }
+    }
+}
+
+// The white and grey pills: filters and Play
+export component Pill inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 36px;
+    width: label.preferred-width + 36px;
+    border-radius: 18px;
+    background: root.selected ? #ffffff : touch.has-hover && root.enabled ? #ffffff33 : #ffffff1f;
+    opacity: root.enabled ? 1 : 0.3;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    label := Text {
+        text: root.text;
+        color: root.selected ? #000000 : Theme.text;
+        font-size: 14px;
+        font-weight: 600;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Grey text that turns white under the pointer
+export component LinkText inherits Rectangle {
+    in property <string> text;
+    in property <length> size: 14px;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: label.preferred-height;
+    preferred-width: label.preferred-width;
+    label := Text {
+        width: min(parent.width, self.preferred-width);
+        x: 0;
+        text: root.text;
+        color: touch.has-hover ? Theme.text : Theme.dim;
+        font-size: root.size;
+        overflow: elide;
+        touch := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: root.enabled ? pointer : default;
+            clicked => { root.clicked(); }
+        }
+    }
+}
+
+export component ExplicitBadge inherits Rectangle {
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    background: #ffffffd9;
+    Text {
+        text: "E";
+        color: #000000;
+        font-size: 9px;
+        font-weight: 800;
+    }
+}
+
+// Bare artwork with the name under it
+export component Tile inherits Rectangle {
+    in property <Item> item;
+    callback open;
+    width: Theme.tileSize;
+    height: Theme.tileSize + 48px;
+    accessible-role: button;
+    accessible-label: root.item.title;
+    accessible-action-default => { root.open(); }
+    Cover {
+        y: 0;
+        width: Theme.tileSize;
+        height: self.width;
+        url: root.item.cover;
+        round: root.item.kind == Kind.artist;
+        Rectangle { background: touch.has-hover ? #00000040 : transparent; }
+    }
+    HorizontalLayout {
+        x: 0;
+        y: Theme.tileSize + 8px;
+        width: 100%;
+        height: 18px;
+        spacing: 6px;
+        alignment: start;
+        Text {
+            text: root.item.title;
+            color: Theme.text;
+            font-size: 14px;
+            font-weight: 600;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        if root.item.explicit: VerticalLayout {
+            alignment: center;
+            ExplicitBadge {}
+        }
+    }
+    Text {
+        x: 0;
+        y: Theme.tileSize + 28px;
+        width: 100%;
+        text: root.item.detail;
+        color: Theme.dim;
+        font-size: 13px;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.open(); }
+    }
+}
+
+// Tiles in as many columns as fit
+export component TileGrid inherits Flickable {
+    in property <[Item]> items;
+    callback open(Item);
+    property <length> space: root.width - 2 * Theme.margin;
+    property <int> columns: max(2, floor((root.space + 20px) / (Theme.tileSize + 20px)));
+    property <length> step: (root.space - Theme.tileSize) / (root.columns - 1);
+    content-width: self.width;
+    content-height: ceil(root.items.length / root.columns) * (Theme.tileSize + 68px) + 20px;
+    for item[i] in root.items: Tile {
+        x: Theme.margin + mod(i, root.columns) * root.step;
+        y: floor(i / root.columns) * (Theme.tileSize + 68px);
+        item: item;
+        open => { root.open(item); }
+    }
+}
+
+// A heading with a row of tiles that scrolls sideways
+export component TileRow inherits VerticalLayout {
+    in property <string> title;
+    in property <[Item]> items;
+    callback open(Item);
+    callback viewAll;
+    spacing: 12px;
+    HorizontalLayout {
+        padding-left: Theme.margin;
+        padding-right: Theme.margin;
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: 18px;
+            font-weight: 700;
+            horizontal-stretch: 1;
+        }
+        LinkText {
+            horizontal-stretch: 0;
+            text: "View all";
+            size: 13px;
+            clicked => { root.viewAll(); }
+        }
+    }
+    Flickable {
+        height: Theme.tileSize + 48px;
+        content-width: root.items.length * (Theme.tileSize + 16px) - 16px + 2 * Theme.margin;
+        content-height: self.height;
+        for item[i] in root.items: Tile {
+            x: Theme.margin + i * (Theme.tileSize + 16px);
+            y: 0;
+            item: item;
+            open => { root.open(item); }
+        }
+    }
+}
+
+export component TrackRow inherits Rectangle {
+    in property <Item> item;
+    in property <int> number;
+    in property <bool> playing;
+    callback play;
+    callback addToQueue;
+    callback openAlbum;
+    callback openArtist;
+    height: 56px;
+    Rectangle {
+        x: Theme.margin - 12px;
+        width: parent.width - 2 * self.x;
+        border-radius: 12px;
+        background: touch.has-hover || playTouch.has-hover ? Theme.hover : transparent;
+        accessible-role: button;
+        accessible-label: "Play " + root.item.title;
+        accessible-action-default => { root.play(); }
+        touch := TouchArea {
+            double-clicked => { root.play(); }
+        }
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 14px;
+            Text {
+                width: 26px;
+                text: root.number;
+                color: Theme.dim;
+                font-size: 13px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                Cover {
+                    width: 40px;
+                    height: 40px;
+                    border-radius: 4px;
+                    url: root.item.cover;
+                    Rectangle {
+                        visible: touch.has-hover || playTouch.has-hover;
+                        background: #00000099;
+                        Image {
+                            width: 16px;
+                            height: 16px;
+                            source: @image-url("icons/media-playback-start.svg");
+                            colorize: #ffffff;
+                        }
+                    }
+                    playTouch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.play(); }
+                    }
+                }
+            }
+            HorizontalLayout {
+                horizontal-stretch: 3;
+                preferred-width: 0;
+                min-width: 0;
+                spacing: 8px;
+                alignment: start;
+                Text {
+                    text: root.item.title;
+                    color: root.playing ? Theme.accent : Theme.text;
+                    font-size: 14px;
+                    font-weight: 600;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                if root.item.explicit: VerticalLayout {
+                    alignment: center;
+                    ExplicitBadge {}
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 2;
+                preferred-width: 0;
+                alignment: center;
+                LinkText {
+                    text: root.item.artist;
+                    clicked => { root.openArtist(); }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 2;
+                preferred-width: 0;
+                alignment: center;
+                LinkText {
+                    text: root.item.album;
+                    clicked => { root.openAlbum(); }
+                }
+            }
+            Text {
+                width: 52px;
+                text: root.item.duration;
+                color: Theme.dim;
+                font-size: 13px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+            HorizontalLayout {
+                spacing: 0px;
+                VerticalLayout { alignment: center; IconButton { size: 30px; icon: @image-url("icons/list-add.svg"); colour: Theme.dim; label: "Add " + root.item.title + " to the queue"; clicked => { root.addToQueue(); } } }
+                VerticalLayout { alignment: center; Heart { size: 30px; item: root.item; } }
+            }
+        }
+    }
+}

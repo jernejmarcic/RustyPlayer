@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="rust" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f7a64a"/>
+      <stop offset="1" stop-color="#b7410e"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="#0b0b0b"/>
+  <circle cx="64" cy="64" r="40" fill="none" stroke="url(#rust)" stroke-width="8"/>
+  <path d="M54 46.500 L84 64 L54 81.500 Z" fill="url(#rust)" stroke="url(#rust)" stroke-width="5" stroke-linejoin="round"/>
+</svg>
