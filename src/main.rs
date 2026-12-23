@@ -2,10 +2,20 @@ mod app;
 mod auth;
 mod mediaKeys;
 
+use std::sync::Arc;
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = auth::login().await?;
-    let app = app::App::new(client)?;
+    let app = Arc::new(app::App::new(client)?);
+    let mut controls = mediaKeys::start(app.clone())?;
+
+    // Only for trying it out, the TUI replaces this
+    let results = app.search("Radiohead Creep").await?;
+    let trackIDs = results.tracks.items.iter().map(|track| track.id).collect();
+    app.playTracks(trackIDs, 0).await?;
+    mediaKeys::setMetadata(&app, &mut controls).await?;
+    tokio::time::sleep(std::time::Duration::from_secs(120)).await;
 
     return Ok(())
 }
