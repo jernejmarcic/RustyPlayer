@@ -3,6 +3,7 @@ use std::{collections::HashMap, env, error::Error, fs::{self, File}, io::prelude
 use serde::{Deserialize, Serialize};
 
 mod app;
+mod mediaKeys;
 
 // ~/.config/rustyplayer (or $XDG_CONFIG_HOME/rustyplayer), worked out once on first use
 static CONFIG_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
