@@ -2,14 +2,12 @@
 
 ## Core (what the GUI is waiting for)
 
-- [ ] Start the next song when one ends. The GUI does it now, with `isSilentTemp`. Remove that
+- [ ] Start the next song when one ends. The GUI does it now, with `isFinished`. Remove that
       in the same change, or songs will be skipped
 - [ ] The same guard against quick clicks for the TUI and media keys: `play` starts every song that
       finishes loading, also when something newer was clicked. The GUI has its own (`runCommands`)
 - [ ] Media keys. They have to go through that guard too: if they call `next` directly, the GUI
       sees a silent player while the song loads and skips one more
-- [ ] `getPlayed`: replaces `getPlayedTemp`
-- [ ] `getLyrics`: replaces `getLyricsTemp`, one line that calls `lyrics::find`
 - [ ] Read `.env` from the config folder, so the app also starts outside the project folder
 - [ ] Save the refreshed login (`with_authz_refresh_callback`)
 

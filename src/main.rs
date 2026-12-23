@@ -1,7 +1,6 @@
 mod app;
 mod auth;
 mod gui;
-mod lyrics;
 mod mediaKeys;
 
 use std::sync::Arc;

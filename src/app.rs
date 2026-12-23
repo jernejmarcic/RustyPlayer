@@ -4,10 +4,8 @@ use tidalrs::{
     TidalClient, Track,
 };
 
-mod temp;
-
 pub struct App {
-    client: TidalClient,               // TIDAL: search, favourites
+    pub client: TidalClient,           // TIDAL: search, favourites
     player: rodio::Player,             // the queue: play, pause, skip
     _speakers: rodio::MixerDeviceSink, // must stay alive, or the sound stops
     songQueue: Mutex<VecDeque<u64>>,   // quque of songs, 0th is the one playing right now

@@ -2,7 +2,7 @@
 Type=Application
 Name=RustyPlayer
 Comment=A TIDAL music player
-Exec=rustyplayer
+Exec=rustyplayer gui
 Icon=rustyplayer
 StartupWMClass=rustyplayer
 Categories=AudioVideo;Audio;Player;

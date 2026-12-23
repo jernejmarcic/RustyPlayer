@@ -18,7 +18,9 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::app::App;
 use crate::auth;
-use crate::lyrics::{Line, Lyrics, Timing};
+use lyrics::{Line, Lyrics, Timing};
+
+mod lyrics;
 
 slint::include_modules!();
 
@@ -342,14 +344,14 @@ type Job = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
 // What a command makes App do. None if there's nothing to load
 fn startCommand(app: &Arc<App>, command: Command) -> Option<Job> {
     let playAt = |offset: isize| -> Command {
-        let mut songs = app.getPlayedTemp();
+        let mut songs = app.getPlayed();
         let place = songs.len().saturating_add_signed(offset);
         songs.extend(app.nowPlaying());
         songs.extend(app.getQueue());
         Command::PlayTracks(songs, place)
     };
     let command = match command {
-        Command::Prev if app.getPlayedTemp().is_empty() => return None,
+        Command::Prev if app.getPlayed().is_empty() => return None,
         Command::Jump(offset) => playAt(offset),
         Command::AddToQueue(trackID) => {
             let wasEmpty = app.nowPlaying().is_none();
@@ -734,7 +736,7 @@ impl Gui {
         window.set_lyricsMessage("Loading…".into());
         let (app, window) = (self.app.clone(), self.window.clone());
         self.tasks.spawn(async move {
-            let answer = app.getLyricsTemp(trackID).await;
+            let answer = lyrics::find(&app.client, trackID).await.map_err(|error| error.to_string());
             let _ = window.upgrade_in_event_loop(move |window| {
                 // Another song can be playing by now
                 if LYRICS.with_borrow(|shown| shown.song == Some(trackID)) {
@@ -774,12 +776,12 @@ impl Gui {
         let Some(window) = self.window.upgrade() else { return };
         let loading = self.status.loading.load(Ordering::Relaxed);
         let started = self.status.started.load(Ordering::Relaxed);
-        if started && !loading && self.app.isSilentTemp() {
+        if started && !loading && self.app.isFinished() {
             self.status.started.store(false, Ordering::Relaxed);
             self.send(Command::Next);
         }
 
-        let queue = (self.app.getPlayedTemp(), self.app.nowPlaying(), self.app.getQueue());
+        let queue = (self.app.getPlayed(), self.app.nowPlaying(), self.app.getQueue());
         if queue != *shown {
             window.set_queue(ModelRc::new(VecModel::from(queueRows(&queue.0, queue.1, &queue.2))));
             window.set_now(queue.1.map(knownSong).unwrap_or_default());
