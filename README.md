@@ -1,119 +1,135 @@
-# Rustyplayer
+# RustyPlayer
 
-Rustyplayer is a basic, functioning music listener written in Rust. It is my first serious Rust project and my most usefull coding project in general.
+RustyPlayer is a TIDAL music player for Linux, written in Rust. It started as my first serious Rust project, a terminal player for local files, and I'm now rebuilding it around streaming.
 
-## Known issues:
-if you have any more issue please report them
- - Song metadata not updating
+It has one shared core, and two interfaces on top of it: a graphical one (GUI) that works today, and a terminal one (TUI) that comes next.
+
+> [!NOTE]
+> This is an unofficial project and has nothing to do with TIDAL. It uses TIDAL's private API, so it can stop working at any time. You need your own TIDAL subscription.
+
+## Screenshots
+
+A playlist, with a song playing:
+
+<img src="screenshots/playlist.jpg" alt="RustyPlayer showing a playlist while Paint It, Black plays" width="800"/>
+
+An album, with the queue open:
+
+<img src="screenshots/queue.jpg" alt="RustyPlayer showing an album and the queue" width="800"/>
 
 ## Installation
 
-### Install dependancies:
-#### Debian-based Distributions (Ubuntu, Debian, etc.)
+### 1. Install what it needs
+
+You need [Rust](https://rustup.rs) 1.95 or newer, and these packages:
+
+#### Arch-based distributions (Arch Linux, EndeavourOS, CachyOS, etc.)
 
 ```bash
-sudo apt-get update
-sudo apt-get install chafa metaflac
+sudo pacman -S --needed base-devel alsa-lib dbus fontconfig libxkbcommon
 ```
 
-#### RedHat/Fedora
+#### Debian-based distributions (Ubuntu, Debian, etc.)
 
 ```bash
-sudo dnf install chafa metaflac
+sudo apt install build-essential pkg-config libasound2-dev libdbus-1-dev libfontconfig-dev libxkbcommon-dev
 ```
 
-#### Arch-based Distributions (Arch Linux, Endeavour OS, Manjaro, etc.)
+#### Fedora
 
 ```bash
-sudo pacman -S chafa metaflac
+sudo dnf install gcc gcc-c++ pkgconf-pkg-config alsa-lib-devel dbus-devel fontconfig-devel libxkbcommon-devel
 ```
 
-### Install program:
-#### Install with cargo (recommended):
-```shell
-cargo install --git https://github.com/jernejmarcic/RustyPlayer
-```
+I only use it on Arch-based systems, so tell me if a package is missing for yours.
 
+### 2. Build it
 
-#### Install through GitHub:
 ```bash
 git clone https://github.com/jernejmarcic/RustyPlayer.git
 cd RustyPlayer
 cargo build --release
 ```
 
-## Usage:
-### If install through cargo:
-```shell
-rustyplayer /path/to/your/music/directory
+### 3. Add your TIDAL client
+
+Make a file called `.env` in the `RustyPlayer` folder, with your TIDAL client ID and secret in this order:
+
 ```
-Use the path argument only when you want to change the music directory. Rustyplayer remembers your last-used directory and automatically plays from it on subsequent launches.
+Client_ID=your_client_id
+Client_Secret=your_client_secret
+```
 
+## Usage
 
-
-### If install through GitHub
-Run RustyPlayer with the path to your music directory:
+Start it from the `RustyPlayer` folder, because that's where it looks for `.env`:
 
 ```bash
-./target/release/rustyplayer /path/to/your/music/directory
+./target/release/rustyplayer gui
 ```
-You can move the binary wherever you want but if you got this far it seems you understand computers well enough
 
-Use the path argument only when you want to change the music directory. Rustyplayer remembers your last-used directory and automatically plays from it on subsequent launches.
+The first time, it opens TIDAL in your browser and asks you to approve the login. After that it remembers you. The login is saved in `~/.config/rustyplayer`.
 
-## Screenshots
+- Double-click a song to play it, and the rest of the list goes in the queue.
+- `+` adds a song to the end of the queue.
+- The buttons at the bottom right open the lyrics and the queue. Click a line of the lyrics to jump there.
 
-Entering the path to the music folder:
-
-<img src="screenshots/20240212_11h48m00s_grim.png" alt="Entering the Music path to Rustyplayer" width="500"/><br>
-
-Rustyplayer showing the album cover, and information abot the playing song:
-
-<img src="screenshots/20240212_11h48m39s_grim.png" alt="Rusty player playing music" width="500"/><br>
-
+Without `gui`, it only plays a test song until you press Ctrl+C. That's where the TUI will be.
 
 ## Features
 
-- Music playback with controls: `play`, `pause`, `next`, `toggle`, `previous` (Rodio, the audio backnd I use does not have seek functionality yet)
-- Terminal-based album art display using `chafa`.
-- Basic MPRIS support for desktop environment integration.
-  - Supports inlcudes: 
-    - Song title
-    - Album
-    - Song artists
-    - Track lenght
-    - Art url (kinda)
-- Repeat and loop functionality.
-- Configuration stored in base folder (whatever folder the binary is in), with future plans to adhere to XDG Base Directory specifications for Linux, and whatever Windows and Mac use.
+- Streams from TIDAL in the best quality it offers for the song, up to Hi-Res Lossless
+- Search for tracks, albums, artists, and playlists
+- Your playlists and your favourite tracks, albums, and artists
+- Queue with next, previous, seeking, and jumping to any song in it
+- Add and remove favourite tracks and albums
+- Lyrics that follow the song line by line, or word by word when that's available
+- A window coloured by the cover of the song that's playing
+- Media keys and song info for the desktop (MPRIS), in the core but not in the GUI yet
 
 ## TODO
 
-- [x] **Previous Track Logic**: Even though the foundation exists, implementing logic to play the previous track has been VERY F****** HARD. This involves managing song indexes and ensuring seamless playback transition.
-- [ ] **Cross-Platform Support**: Extend compatibility to Windows and Mac. Some features might already work, but comprehensive testing and development are needed to ensure full functionality across different operating systems.
-- [ ] **Art URL Improvement**: Currently, the album art URL is static. The goal is to dynamically generate this URL, ensuring it accurately reflects the currently playing track's album art across all platforms.
-- [ ] **Config Enhancements**: Plans are in place to refine the configuration process, particularly by adhering to the XDG Base Directory specifications on Linux. Similar standards will be considered for Windows and Mac to streamline user settings and data management but IDK if Windows even has any standards for configration files.
-- [ ] **Additional Features and Fixes**: Continuous effort to enhance the user interface, integrate more robust MPRIS support, and overall improve the codebase for better performance and user experience.
+- [ ] Terminal interface (TUI)
+- [ ] Media keys in the GUI
+- [ ] Read `.env` from `~/.config/rustyplayer`, so it can start from any folder
+- [ ] Save the login again when TIDAL renews it
+- [ ] Shuffle, repeat, and removing songs from the queue
+- [ ] Remember the volume
 
 ## Limitations
 
-- Initial project with room for codebase improvements.
-- Limited UI features.
-- Dependency on Linux-specific tools for some features.
-- In development MPRIS support
-- Used WAYYYY too much ChatGPT
+- Linux only for now.
+- You need your own TIDAL client ID and secret.
+- No offline playback, and it doesn't play local files any more.
+- The GUI and lyrics are made by AI (Claude). I write the core and the TUI myself, with some help from it.
 
-## Technical Details
+## Technical details
 
-Rustyplayer uses `rodio` for audio playback, `audiotags` for metadata handling, and `walkdir` for directory traversal.
-In addition, is uses `metflac` for cover image and `chafa` to display that image in terminal.
+| Part | Where | What it does |
+|---|---|---|
+| Core | `src/core` | Login, TIDAL, playback, the queue, and media keys. It never draws anything |
+| GUI | `src/gui` | The window and the lyrics |
+| TUI | `src/tui` | Empty for now |
+
+The main libraries:
+
+- [`tidalrs`](https://crates.io/crates/tidalrs) talks to TIDAL
+- [`rodio`](https://crates.io/crates/rodio) plays the music
+- [`tokio`](https://crates.io/crates/tokio) runs everything that has to wait for the internet
+- [`souvlaki`](https://crates.io/crates/souvlaki) handles the media keys and song info
+- [`slint`](https://crates.io/crates/slint) draws the GUI
+
+Lyrics come from TIDAL first, then from LRCLIB, NetEase, Kugou, and lyrics.ovh. Those only get the song's title, artist, album, and length.
 
 ## Roadmap
-- [x] Multi playlist support (supporting entering more than one path at the same time)
-- [ ] Streaming spotify (but just use spotify webapp)
-- [ ] Streaming TIDAL (or you can use [tidal-dl](https://github.com/yaronzz/Tidal-Media-Downloader) download your music and play it (like me lol))
-- [ ] Streaming Youtube Music,(or you can just download music with [yt-dlp](https://github.com/yt-dlp/yt-dlp))
+
+- [x] Streaming from TIDAL
+- [x] Graphical interface
+- [ ] Terminal interface
+- [ ] Playing local files again, next to TIDAL
+- [ ] Editing playlists
+- [ ] Windows and Mac
 
 ## Contributing
 
 Contributions are welcome, however brace yourself for the shitstorm that is my code. If you have ideas for improvements or bug fixes, please feel free to raise an issue or something.
-
