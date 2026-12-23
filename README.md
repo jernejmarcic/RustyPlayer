@@ -5,6 +5,9 @@ RustyPlayer is a TIDAL music player for Linux, written in Rust. It started as my
 It has one shared core, and two interfaces on top of it: a graphical one (GUI) that works today, and a terminal one (TUI) that comes next.
 
 > [!NOTE]
+> **AI use:** the GUI was vibe coded with Claude. The core was built normally.
+
+> [!IMPORTANT]
 > This is an unofficial project and has nothing to do with TIDAL. It uses TIDAL's private API, so it can stop working at any time. You need your own TIDAL subscription.
 
 ## Screenshots
@@ -118,7 +121,6 @@ If you built it yourself: without `gui`, it only plays a test song until you pre
 - Linux only for now.
 - You need your own TIDAL client ID and secret.
 - No offline playback, and it doesn't play local files any more.
-- The GUI and lyrics are made by AI (Claude). I write the core and the TUI myself, with some help from it.
 
 ## Technical details
 
