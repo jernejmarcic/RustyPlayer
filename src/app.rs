@@ -22,6 +22,22 @@ impl App {
         return Ok(());
     }
 
+    // Replaces the queue with these songs and starts at startIndex (0 is the first)
+    pub async fn playTracks(
+        &self,
+        trackIDs: Vec<u64>,
+        startIndex: usize,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if startIndex >= trackIDs.len() { return Ok(()); } // nothing to play
+
+        *self.playedQueue.lock().unwrap() = trackIDs[..startIndex].to_vec(); // the songs before it
+        *self.songQueue.lock().unwrap() = trackIDs[startIndex..].iter().copied().collect(); // this one and the rest
+
+        self.player.stop();
+        self.play(trackIDs[startIndex]).await?;
+        return Ok(());
+    }
+
     pub async fn pause(&self) {
         if !self.player.is_paused() {
             self.player.pause()
@@ -74,6 +90,22 @@ impl App {
     // How far into the current song we are
     pub fn position(&self) -> Duration {
         self.player.get_pos()
+    }
+
+    // Jumps to a place in the current song
+    pub fn seek(&self, position: Duration) -> Result<(), rodio::source::SeekError> {
+        if self.player.empty() { return Ok(()); } // otherwise the next song would start there
+        self.player.try_seek(position)
+    }
+
+    // The song playing now, None if the queue is empty
+    pub fn nowPlaying(&self) -> Option<u64> {
+        self.songQueue.lock().unwrap().front().copied()
+    }
+
+    // The songs after the one playing now
+    pub fn getQueue(&self) -> Vec<u64> {
+        self.songQueue.lock().unwrap().iter().skip(1).copied().collect()
     }
 
     // Takes the logged in client, opens the default speakers and connects a player to them
