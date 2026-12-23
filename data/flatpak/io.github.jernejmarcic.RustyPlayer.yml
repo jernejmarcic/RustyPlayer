@@ -1,0 +1,35 @@
+# Packs the program that .github/workflows/release.yml has already built
+id: io.github.jernejmarcic.RustyPlayer
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+command: rustyplayer-gui
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --own-name=org.mpris.MediaPlayer2.rustyplayer # media keys
+modules:
+  - name: rustyplayer
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 rustyplayer -t /app/bin
+      - install -Dm755 rustyplayer-gui.sh /app/bin/rustyplayer-gui
+      - install -Dm644 rustyplayer.svg /app/share/icons/hicolor/scalable/apps/io.github.jernejmarcic.RustyPlayer.svg
+      - install -Dm644 rustyplayer.desktop /app/share/applications/io.github.jernejmarcic.RustyPlayer.desktop
+      - desktop-file-edit --set-key=Exec --set-value=rustyplayer-gui --set-icon=io.github.jernejmarcic.RustyPlayer /app/share/applications/io.github.jernejmarcic.RustyPlayer.desktop
+      - install -Dm644 io.github.jernejmarcic.RustyPlayer.metainfo.xml -t /app/share/metainfo
+    sources:
+      - type: file
+        path: ../../rustyplayer
+      - type: file
+        path: ../rustyplayer-gui.sh
+      - type: file
+        path: ../rustyplayer.desktop
+      - type: file
+        path: ../../src/gui/ui/icons/rustyplayer.svg
+      - type: file
+        path: io.github.jernejmarcic.RustyPlayer.metainfo.xml

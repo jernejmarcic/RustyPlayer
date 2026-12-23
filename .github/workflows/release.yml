@@ -1,0 +1,61 @@
+# A tag like v0.8.0 builds an AppImage and a Flatpak and puts them in a draft release
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  appimage:
+    runs-on: ubuntu-22.04 # an old one, so the program also starts on older systems
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the tag is the version in Cargo.toml
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - name: Build and test
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libasound2-dev libdbus-1-dev libfontconfig-dev libxkbcommon-dev
+          rustup toolchain install stable --profile minimal
+          cargo +stable test --release --locked
+          cargo +stable build --release --locked
+          strip target/release/rustyplayer
+      - name: Pack the AppImage
+        run: |
+          install -D target/release/rustyplayer data/rustyplayer-gui.sh -t AppDir/usr/bin
+          ln -s usr/bin/rustyplayer-gui.sh AppDir/AppRun
+          cp data/rustyplayer.desktop src/gui/ui/icons/rustyplayer.svg AppDir/
+          curl -fsSLo appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool AppDir "RustyPlayer-${GITHUB_REF_NAME#v}-x86_64.AppImage"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appimage
+          path: |
+            RustyPlayer-*.AppImage
+            target/release/rustyplayer
+  flatpak:
+    needs: appimage
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ID: io.github.jernejmarcic.RustyPlayer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: appimage
+          path: built
+      - name: Pack the Flatpak
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          install -m755 built/target/release/rustyplayer rustyplayer
+          flatpak-builder --user --install-deps-from=flathub --repo=repo --disable-rofiles-fuse build "data/flatpak/$ID.yml"
+          flatpak build-bundle repo "RustyPlayer-${GITHUB_REF_NAME#v}-x86_64.flatpak" "$ID" --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
+      - name: Make the draft release
+        run: |
+          mv built/*.AppImage .
+          sha256sum RustyPlayer-*.AppImage RustyPlayer-*.flatpak > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --draft --title "RustyPlayer ${GITHUB_REF_NAME#v}" --generate-notes RustyPlayer-*.AppImage RustyPlayer-*.flatpak SHA256SUMS

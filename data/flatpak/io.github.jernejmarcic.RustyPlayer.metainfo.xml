@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.jernejmarcic.RustyPlayer</id>
+  <name>RustyPlayer</name>
+  <summary>A TIDAL music player</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <developer id="io.github.jernejmarcic">
+    <name>Jernej Marcic</name>
+  </developer>
+  <description>
+    <p>RustyPlayer streams music from TIDAL. It has search, your playlists and favourites, a queue, and lyrics that follow the song.</p>
+    <p>This is an unofficial project and has nothing to do with TIDAL. You need your own TIDAL subscription, client ID, and secret.</p>
+  </description>
+  <launchable type="desktop-id">io.github.jernejmarcic.RustyPlayer.desktop</launchable>
+  <url type="homepage">https://github.com/jernejmarcic/RustyPlayer</url>
+  <url type="bugtracker">https://github.com/jernejmarcic/RustyPlayer/issues</url>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/jernejmarcic/RustyPlayer/master/screenshots/playlist.jpg</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.8.0" date="2026-12-23"/>
+  </releases>
+</component>
