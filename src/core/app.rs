@@ -1,4 +1,11 @@
-use std::{collections::VecDeque, sync::Mutex, time::Duration};
+use std::{
+    collections::VecDeque,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 use tidalrs::{
     Album, AlbumType, Artist, List, Playlist, ResourceType, SearchQuery, SearchResults,
     TidalClient, Track,
@@ -10,15 +17,26 @@ pub struct App {
     _speakers: rodio::MixerDeviceSink, // must stay alive, or the sound stops
     songQueue: Mutex<VecDeque<u64>>,   // quque of songs, 0th is the one playing right now
     playedQueue: Mutex<Vec<u64>>,      // newest last
+    askedFor: AtomicU64,               // counts the songs we asked TIDAL for
+    arrived: AtomicU64,                // same number as askedFor when nothing is loading
 }
 
 impl App {
     pub async fn play(&self, trackID: u64) -> Result<(), Box<dyn std::error::Error>> {
+        let number = self.askedFor.fetch_add(1, Ordering::SeqCst) + 1;
         let source = self
             .client
             .track_rodio_source(trackID, tidalrs::AudioQuality::HiResLossless)
-            .await?;
-        self.player.append(source);
+            .await;
+
+        // Another song was picked while this one was loading: forget this one
+        if self.askedFor.load(Ordering::SeqCst) != number {
+            return Ok(());
+        }
+
+        let result = source.map(|source| self.player.append(source));
+        self.arrived.store(number, Ordering::SeqCst); // after append, or the player looks finished
+        result?;
         return Ok(());
     }
 
@@ -82,9 +100,14 @@ impl App {
         self.player.is_paused()
     }
 
-    // true when the song has ended and nothing is loaded
+    // true while a song is on its way from TIDAL
+    pub fn isLoading(&self) -> bool {
+        self.askedFor.load(Ordering::SeqCst) != self.arrived.load(Ordering::SeqCst)
+    }
+
+    // true when the song has ended and no other one is loading
     pub fn isFinished(&self) -> bool {
-        self.player.empty()
+        !self.isLoading() && self.player.empty()
     }
 
     // 0.0 is silent, 1.0 is full volume
@@ -128,6 +151,8 @@ impl App {
             _speakers: speakers,
             songQueue: Mutex::new(VecDeque::new()),
             playedQueue: Mutex::new(Vec::new()),
+            askedFor: AtomicU64::new(0),
+            arrived: AtomicU64::new(0),
         })
     }
 
