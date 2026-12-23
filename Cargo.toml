@@ -33,3 +33,10 @@ non_snake_case = "allow"
 
 [build-dependencies]
 slint-build = "1.19.1"
+
+# `cargo run` would be about five times slower without these: drawing, pictures, and music are done by the libraries
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
