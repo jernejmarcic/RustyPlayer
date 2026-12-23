@@ -1,6 +1,7 @@
 mod app;
 mod auth;
 mod gui;
+mod lyrics;
 mod mediaKeys;
 
 #[tokio::main]
