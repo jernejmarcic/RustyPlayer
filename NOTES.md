@@ -14,3 +14,9 @@
   A new click drops the song that's still loading, so quick clicks can't start two songs.
 - App's queue only has IDs. The GUI remembers title, artist, and cover for the songs it queued,
   so a song queued by something else would show as "Song 123".
+- `src/lyrics.rs` finds lyrics and is separate from the GUI, so the TUI can use it: `find(&client, trackID)`.
+  Ported from the High Tide fork. TIDAL and LRCLIB are asked first, then NetEase, Kugou, and lyrics.ovh,
+  each only if it could still give better timing (words, then lines, then plain text).
+- Outside sources only get the title, artist, album, and length, and only when the lyrics page is open.
+  The TIDAL login is only sent to TIDAL. Wrong lyrics are worse than none, so keep the `isAlike` checks.
+- Lyrics are only kept in memory. Never put real lyrics in this repo, tests included.
