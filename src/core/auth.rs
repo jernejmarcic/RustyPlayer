@@ -28,7 +28,10 @@ enum Client {
 }
 
 fn getClient(client: Client) -> Result<String, Box<dyn std::error::Error>> {
-    let wholeEnv = std::fs::read_to_string(".env")?;
+    // In the current folder, or next to the saved login
+    let wholeEnv = fs::read_to_string(".env")
+        .or_else(|_| fs::read_to_string(CONFIG_DIR.join(".env")))
+        .map_err(|_| format!("Put your TIDAL client ID and secret in {}", CONFIG_DIR.join(".env").display()))?;
     let pair = match client {
         Client::ID => {wholeEnv.lines().nth(0).and_then(|line| line.split_once('='))}
         Client::Secret => {wholeEnv.lines().nth(1).and_then(|line| line.split_once('='))}

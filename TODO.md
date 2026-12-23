@@ -6,7 +6,7 @@
       for a song that's still loading. So next can't skip or start two songs
 - [x] Media keys, and the loop in `main.rs` that starts the next song. The TUI's loop replaces it
 - [ ] Connect the media keys to the GUI. They have to go through `runCommands`, not `App` directly
-- [ ] Read `.env` from the config folder, so the app also starts outside the project folder
+- [x] Read `.env` from the config folder, so the app also starts outside the project folder
 - [ ] Save the refreshed login (`with_authz_refresh_callback`)
 
 ## GUI
