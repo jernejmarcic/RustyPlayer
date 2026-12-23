@@ -19,3 +19,7 @@
 - Outside sources only get the title, artist, album, and length, and only when the lyrics page is open.
   The TIDAL login is only sent to TIDAL. Wrong lyrics are worse than none, so keep the `isAlike` checks.
 - Lyrics are only kept in memory. Never put real lyrics in this repo, tests included.
+- Covers are made once in the exact size they're shown in, with the corners already cut, and kept in
+  `~/.cache/rustyplayer/covers`. Don't cut them with `clip` in Slint: that costs time on every drawing.
+- Covers that arrive together are shown together (`SHOW_COVERS`), and only tiles on the screen exist.
+- The window is drawn again on every change, so don't set anything more often than you can see it.
