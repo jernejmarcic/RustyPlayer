@@ -2,6 +2,7 @@ use tidalrs::{Authz, AuthzToken, TidalClient};
 use std::{collections::HashMap, env, error::Error, fs::{self, File}, io::prelude::*, path::PathBuf, sync::{Arc, LazyLock}};
 use serde::{Deserialize, Serialize};
 
+mod app;
 
 // ~/.config/rustyplayer (or $XDG_CONFIG_HOME/rustyplayer), worked out once on first use
 static CONFIG_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
@@ -81,6 +82,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         getNewAuth().await?
     };
+    let app = app::App::new(client)?;
 
 
        

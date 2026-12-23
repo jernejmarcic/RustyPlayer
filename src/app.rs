@@ -1,0 +1,228 @@
+use tidalrs::{
+    Album, AlbumType, Artist, List, Playlist, ResourceType, SearchQuery, SearchResults,
+    TidalClient, Track,
+};
+
+pub struct App {
+    client: TidalClient,               // TIDAL: search, favourites
+    player: rodio::Player,             // the queue: play, pause, skip
+    _speakers: rodio::MixerDeviceSink, // must stay alive, or the sound stops
+}
+
+impl App {
+    pub async fn play(
+        &self,
+        trackID: u64,
+        client: TidalClient,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let source = self
+            .client
+            .track_rodio_source(trackID, tidalrs::AudioQuality::HiResLossless)
+            .await?;
+        self.player.append(source);
+        return Ok(());
+    }
+
+    pub async fn pause(&self) {
+    }
+
+    pub async fn next(&self) {
+    }
+
+    pub async fn prev(&self) {
+    }
+
+    // Takes the logged in client, opens the default speakers and connects a player to them
+    pub fn new(client: TidalClient) -> Result<App, Box<dyn std::error::Error>> {
+        let speakers = rodio::DeviceSinkBuilder::open_default_sink()?;
+        let player = rodio::Player::connect_new(speakers.mixer());
+        Ok(App {
+            client,
+            player,
+            _speakers: speakers,
+        })
+    }
+
+    // ---------- Search ----------
+
+    // Results are in .tracks.items, .albums.items, .artists.items and .playlists.items
+    pub async fn search(&self, text: &str) -> Result<SearchResults, tidalrs::Error> {
+        let mut query = SearchQuery::new(text);
+        query.limit = Some(20);
+        query.search_types = Some(vec![
+            ResourceType::Track,
+            ResourceType::Album,
+            ResourceType::Artist,
+            ResourceType::Playlist,
+        ]);
+        self.client.search(query).await
+    }
+
+    // ---------- Albums and artists ----------
+
+    pub async fn getTrack(&self, trackID: u64) -> Result<Track, tidalrs::Error> {
+        self.client.track(trackID).await
+    }
+
+    pub async fn getAlbum(&self, albumID: u64) -> Result<Album, tidalrs::Error> {
+        self.client.album(albumID).await
+    }
+
+    pub async fn getAlbumTracks(&self, albumID: u64) -> Result<Vec<Track>, tidalrs::Error> {
+        getAllPages(|offset| {
+            self.client
+                .album_tracks(albumID, Some(offset), Some(PAGE_SIZE))
+        })
+        .await
+    }
+
+    pub async fn getArtist(&self, artistID: u64) -> Result<Artist, tidalrs::Error> {
+        self.client.artist(artistID).await
+    }
+
+    // albumType: None for TIDAL's default list, or Some(AlbumType::EpsAndSingles), Some(AlbumType::Compilations)...
+    pub async fn getArtistAlbums(
+        &self,
+        artistID: u64,
+        albumType: Option<AlbumType>,
+    ) -> Result<Vec<Album>, tidalrs::Error> {
+        getAllPages(|offset| {
+            self.client
+                .artist_albums(artistID, albumType, Some(offset), Some(PAGE_SIZE))
+        })
+        .await
+    }
+
+    // ---------- Favourites, newest first ----------
+
+    pub async fn getFavouriteTracks(&self) -> Result<Vec<Track>, tidalrs::Error> {
+        let favourites = getAllPages(|offset| {
+            self.client
+                .favorite_tracks(Some(offset), Some(PAGE_SIZE), None, None)
+        })
+        .await?;
+        Ok(favourites
+            .into_iter()
+            .map(|favourite| favourite.item)
+            .collect())
+    }
+
+    pub async fn getFavouriteAlbums(&self) -> Result<Vec<Album>, tidalrs::Error> {
+        let favourites = getAllPages(|offset| {
+            self.client
+                .favorite_albums(Some(offset), Some(PAGE_SIZE), None, None)
+        })
+        .await?;
+        Ok(favourites
+            .into_iter()
+            .map(|favourite| favourite.item)
+            .collect())
+    }
+
+    pub async fn getFavouriteArtists(&self) -> Result<Vec<Artist>, tidalrs::Error> {
+        let favourites = getAllPages(|offset| {
+            self.client
+                .favorite_artists(Some(offset), Some(PAGE_SIZE), None, None)
+        })
+        .await?;
+        Ok(favourites
+            .into_iter()
+            .map(|favourite| favourite.item)
+            .collect())
+    }
+
+    pub async fn addFavouriteTrack(&self, trackID: u64) -> Result<(), tidalrs::Error> {
+        self.client.add_favorite_track(trackID).await
+    }
+
+    pub async fn removeFavouriteTrack(&self, trackID: u64) -> Result<(), tidalrs::Error> {
+        self.client.remove_favorite_track(trackID).await
+    }
+
+    pub async fn addFavouriteAlbum(&self, albumID: u64) -> Result<(), tidalrs::Error> {
+        self.client.add_favorite_album(albumID).await
+    }
+
+    pub async fn removeFavouriteAlbum(&self, albumID: u64) -> Result<(), tidalrs::Error> {
+        self.client.remove_favorite_album(albumID).await
+    }
+
+    pub async fn addFavouriteArtist(&self, artistID: u64) -> Result<(), tidalrs::Error> {
+        self.client.add_favorite_artist(artistID).await
+    }
+
+    pub async fn removeFavouriteArtist(&self, artistID: u64) -> Result<(), tidalrs::Error> {
+        self.client.remove_favorite_artist(artistID).await
+    }
+
+    // ---------- Playlists (their ID is text, the uuid field, not a number) ----------
+
+    pub async fn getMyPlaylists(&self) -> Result<Vec<Playlist>, tidalrs::Error> {
+        getAllPages(|offset| self.client.user_playlists(Some(offset), Some(PAGE_SIZE))).await
+    }
+
+    pub async fn getPlaylistTracks(&self, playlistID: &str) -> Result<Vec<Track>, tidalrs::Error> {
+        getAllPages(|offset| {
+            self.client
+                .playlist_tracks(playlistID, Some(offset), Some(PAGE_SIZE))
+        })
+        .await
+    }
+
+    pub async fn createPlaylist(
+        &self,
+        title: &str,
+        description: &str,
+    ) -> Result<Playlist, tidalrs::Error> {
+        self.client.create_playlist(title, description).await
+    }
+
+    // Tracks that are already in the playlist are not added again
+    pub async fn addToPlaylist(
+        &self,
+        playlistID: &str,
+        trackIDs: Vec<u64>,
+    ) -> Result<(), tidalrs::Error> {
+        let etag = self.getPlaylistEtag(playlistID).await?;
+        self.client
+            .add_tracks_to_playlist(playlistID, &etag, trackIDs, false)
+            .await
+    }
+
+    pub async fn removeFromPlaylist(
+        &self,
+        playlistID: &str,
+        trackID: u64,
+    ) -> Result<(), tidalrs::Error> {
+        let etag = self.getPlaylistEtag(playlistID).await?;
+        self.client
+            .remove_track_from_playlist(playlistID, &etag, trackID)
+            .await
+    }
+
+    // The etag is the playlist's version. TIDAL wants the current one with every change,
+    // so an edit made on another device in the meantime isn't overwritten.
+    async fn getPlaylistEtag(&self, playlistID: &str) -> Result<String, tidalrs::Error> {
+        let playlist = self.client.playlist(playlistID).await?;
+        let missingEtag = tidalrs::Error::SerdeJson(serde::de::Error::missing_field("etag"));
+        playlist.etag.ok_or(missingEtag)
+    }
+}
+
+const PAGE_SIZE: u32 = 50;
+
+// TIDAL returns long lists in pages. Calls getPage with a growing offset until there is nothing left.
+async fn getAllPages<T, Page>(getPage: impl Fn(u32) -> Page) -> Result<Vec<T>, tidalrs::Error>
+where
+    Page: Future<Output = Result<List<T>, tidalrs::Error>>,
+{
+    let mut allItems = Vec::new();
+    loop {
+        let page = getPage(allItems.len() as u32).await?;
+        let isLastPage = page.items.is_empty() || page.num_left() == 0;
+        allItems.extend(page.items);
+        if isLastPage {
+            return Ok(allItems);
+        }
+    }
+}
