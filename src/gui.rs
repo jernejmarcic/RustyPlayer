@@ -539,14 +539,26 @@ pub fn run(app: App) -> Result<(), Box<dyn std::error::Error>> {
         tasks.spawn(async move { app.pause().await });
     });
     let (app, tasks) = (gui.app.clone(), gui.tasks.clone());
+    let weak = window.as_weak();
     window.on_next(move || {
         let app = app.clone();
-        tasks.spawn(async move { app.next().await });
+        let window = weak.clone();
+        tasks.spawn(async move {
+            if let Err(error) = app.next().await.map_err(|error| error.to_string()) {
+                let _ = window.upgrade_in_event_loop(move |window| window.set_error(error.into()));
+            }
+        });
     });
     let (app, tasks) = (gui.app.clone(), gui.tasks.clone());
+    let weak = window.as_weak();
     window.on_prev(move || {
         let app = app.clone();
-        tasks.spawn(async move { app.prev().await });
+        let window = weak.clone();
+        tasks.spawn(async move {
+            if let Err(error) = app.prev().await.map_err(|error| error.to_string()) {
+                let _ = window.upgrade_in_event_loop(move |window| window.set_error(error.into()));
+            }
+        });
     });
 
     gui.loadLibrary();
