@@ -19,7 +19,39 @@ An album, with the queue open:
 
 ## Installation
 
-### 1. Install what it needs
+Download the AppImage or the Flatpak from the [latest release](https://github.com/jernejmarcic/RustyPlayer/releases/latest). Both are for 64-bit PCs (x86_64).
+
+### AppImage
+
+```bash
+chmod +x RustyPlayer-*.AppImage
+./RustyPlayer-*.AppImage
+```
+
+### Flatpak
+
+```bash
+flatpak install --user RustyPlayer-*.flatpak
+flatpak run io.github.jernejmarcic.RustyPlayer
+```
+
+It needs the Freedesktop runtime from [Flathub](https://flathub.org/setup), and asks to install it if you don't have it.
+
+### Add your TIDAL client
+
+Before you log in, make a file called `.env` with your TIDAL client ID and secret, in this order:
+
+```
+Client_ID=your_client_id
+Client_Secret=your_client_secret
+```
+
+Where it goes:
+
+- AppImage, or built yourself: `~/.config/rustyplayer/.env`
+- Flatpak: `~/.var/app/io.github.jernejmarcic.RustyPlayer/config/rustyplayer/.env`
+
+### Build it yourself
 
 You need [Rust](https://rustup.rs) 1.95 or newer, and these packages:
 
@@ -43,38 +75,24 @@ sudo dnf install gcc gcc-c++ pkgconf-pkg-config alsa-lib-devel dbus-devel fontco
 
 I only use it on Arch-based systems, so tell me if a package is missing for yours.
 
-### 2. Build it
+Then build it:
 
 ```bash
 git clone https://github.com/jernejmarcic/RustyPlayer.git
 cd RustyPlayer
 cargo build --release
-```
-
-### 3. Add your TIDAL client
-
-Make a file called `.env` in the `RustyPlayer` folder, with your TIDAL client ID and secret in this order:
-
-```
-Client_ID=your_client_id
-Client_Secret=your_client_secret
+./target/release/rustyplayer gui
 ```
 
 ## Usage
 
-Start it from the `RustyPlayer` folder, because that's where it looks for `.env`:
-
-```bash
-./target/release/rustyplayer gui
-```
-
-The first time, it opens TIDAL in your browser and asks you to approve the login. After that it remembers you. The login is saved in `~/.config/rustyplayer`.
+The first time, it opens TIDAL in your browser and asks you to approve the login. After that it remembers you. The login is saved next to your `.env`.
 
 - Double-click a song to play it, and the rest of the list goes in the queue.
 - `+` adds a song to the end of the queue.
 - The buttons at the bottom right open the lyrics and the queue. Click a line of the lyrics to jump there.
 
-Without `gui`, it only plays a test song until you press Ctrl+C. That's where the TUI will be.
+If you built it yourself: without `gui`, it only plays a test song until you press Ctrl+C. That's where the TUI will be.
 
 ## Features
 
@@ -91,7 +109,6 @@ Without `gui`, it only plays a test song until you press Ctrl+C. That's where th
 
 - [ ] Terminal interface (TUI)
 - [ ] Media keys in the GUI
-- [ ] Read `.env` from `~/.config/rustyplayer`, so it can start from any folder
 - [ ] Save the login again when TIDAL renews it
 - [ ] Shuffle, repeat, and removing songs from the queue
 - [ ] Remember the volume
