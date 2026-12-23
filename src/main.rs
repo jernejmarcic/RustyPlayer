@@ -3,6 +3,7 @@ use std::{collections::HashMap, env, error::Error, fs::{self, File}, io::prelude
 use serde::{Deserialize, Serialize};
 
 mod app;
+mod gui;
 
 // ~/.config/rustyplayer (or $XDG_CONFIG_HOME/rustyplayer), worked out once on first use
 static CONFIG_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
@@ -84,7 +85,5 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let app = app::App::new(client)?;
 
-
-       
-    return Ok(())
+    return gui::run(app);
 }
