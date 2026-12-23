@@ -1,23 +1,29 @@
 // The window. Everything about TIDAL and playing music is App's job, this only shows it.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
+use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use image::imageops::FilterType;
-use slint::{ComponentHandle, Image, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, VecModel, Weak};
+use slint::{ComponentHandle, Image, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel, Weak};
 use tidalrs::{Album, Artist, ArtistSummary, Playlist, Track};
 use tokio::runtime::Handle;
 use tokio::sync::Semaphore;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::app::App;
+use crate::auth;
 
 slint::include_modules!();
 
 const COVERS_IN_MEMORY: usize = 500;
 const DOWNLOADS_AT_ONCE: usize = 6;
+const REFRESH_EVERY: Duration = Duration::from_millis(200);
 
 // ---------- TIDAL's types to rows and tiles ----------
 
@@ -77,6 +83,7 @@ impl From<Track> for Item {
             album: track.album.title.into(),
             albumID: track.album.id.to_string().into(),
             duration: time(track.duration).into(),
+            seconds: track.duration as i32,
             explicit: track.explicit,
             cover: coverURL(&track.album.cover, 160),
             title: fullTitle(track.title, track.version),
@@ -313,6 +320,185 @@ fn showColours(window: &AppWindow) {
     }
 }
 
+// ---------- Playing ----------
+
+enum Command {
+    PlayTracks(Vec<u64>, usize),
+    Next,
+    Prev,
+    Jump(isize), // 0 starts the current song again, 1 is the next one, -1 the one before
+    AddToQueue(u64),
+}
+
+#[derive(Default)]
+struct Status {
+    loading: AtomicBool, // the song is on its way from TIDAL
+    started: AtomicBool, // the song was given to the player, and its end wasn't noticed yet
+}
+
+type Job = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
+
+// What a command makes App do. None if there's nothing to load
+fn startCommand(app: &Arc<App>, command: Command) -> Option<Job> {
+    let playAt = |offset: isize| -> Command {
+        let mut songs = app.getPlayedTemp();
+        let place = songs.len().saturating_add_signed(offset);
+        songs.extend(app.nowPlaying());
+        songs.extend(app.getQueue());
+        Command::PlayTracks(songs, place)
+    };
+    let command = match command {
+        Command::Prev if app.getPlayedTemp().is_empty() => return None,
+        Command::Jump(offset) => playAt(offset),
+        Command::AddToQueue(trackID) => {
+            let wasEmpty = app.nowPlaying().is_none();
+            app.addToQueue(trackID);
+            if !wasEmpty {
+                return None;
+            }
+            playAt(0)
+        }
+        other => other,
+    };
+    let app = app.clone();
+    Some(Box::pin(async move {
+        // A new song plays, even if the old one was paused
+        if app.isPaused() {
+            app.pause().await;
+        }
+        match command {
+            Command::Next => app.next().await,
+            Command::Prev => app.prev().await,
+            Command::PlayTracks(trackIDs, place) => app.playTracks(trackIDs, place).await,
+            Command::Jump(_) | Command::AddToQueue(_) => Ok(()), // became PlayTracks above
+        }
+        .map_err(|error| error.to_string())
+    }))
+}
+
+// Does the commands one at a time. A new one drops the song that's still loading, so after many
+// quick clicks only the last song plays.
+async fn runCommands(app: Arc<App>, status: Arc<Status>, mut commands: UnboundedReceiver<Command>, window: Weak<AppWindow>) {
+    let mut current: Option<Job> = None;
+    loop {
+        tokio::select! {
+            // The current job goes first: it changes App's queue before it waits for TIDAL,
+            // so its part of the work is done even if the next command drops it
+            biased;
+            answer = async { current.as_mut().unwrap().await }, if current.is_some() => {
+                current = None;
+                status.started.store(answer.is_ok() && app.nowPlaying().is_some(), Ordering::Relaxed);
+                status.loading.store(false, Ordering::Relaxed);
+                if let Err(error) = answer {
+                    let song = app.nowPlaying();
+                    let _ = window.upgrade_in_event_loop(move |window| {
+                        let title = song.map(|trackID| knownSong(trackID).title).unwrap_or_default();
+                        window.set_error(format!("Can't play {title}: {error}").into());
+                    });
+                }
+            }
+            command = commands.recv() => {
+                let Some(command) = command else { return };
+                if let Some(job) = startCommand(&app, command) {
+                    status.started.store(false, Ordering::Relaxed);
+                    status.loading.store(true, Ordering::Relaxed);
+                    current = Some(job);
+                }
+            }
+        }
+    }
+}
+
+thread_local! {
+    // App's queue only has IDs, so the window remembers the songs it put there
+    static KNOWN_SONGS: RefCell<HashMap<u64, Item>> = RefCell::default();
+    // Refreshes the window. A timer stops when it's dropped
+    static REFRESH: Timer = Timer::default();
+}
+
+fn knownSong(trackID: u64) -> Item {
+    KNOWN_SONGS.with_borrow(|songs| songs.get(&trackID).cloned()).unwrap_or_else(|| Item {
+        kind: Kind::Track,
+        id: trackID.to_string().into(),
+        title: format!("Song {trackID}").into(),
+        ..Default::default()
+    })
+}
+
+fn rememberSong(item: &Item) -> Option<u64> {
+    let trackID = item.id.parse().ok()?;
+    KNOWN_SONGS.with_borrow_mut(|songs| songs.insert(trackID, item.clone()));
+    Some(trackID)
+}
+
+fn queueRows(played: &[u64], now: Option<u64>, upcoming: &[u64]) -> Vec<QueueRow> {
+    let heading = |heading: &str| QueueRow { heading: heading.into(), ..Default::default() };
+    let song = |trackID: u64, place: i32| QueueRow { item: knownSong(trackID), place, ..Default::default() };
+    let mut rows = Vec::new();
+    if let Some(trackID) = now {
+        rows.extend([heading("Playing now"), song(trackID, 0)]);
+    }
+    if !upcoming.is_empty() {
+        rows.push(heading(&format!("Next up ({})", upcoming.len())));
+        rows.extend(upcoming.iter().zip(1..).map(|(trackID, place)| song(*trackID, place)));
+    }
+    if !played.is_empty() {
+        rows.push(heading("Before this"));
+        rows.extend(played.iter().rev().zip(1..).map(|(trackID, place)| song(*trackID, -place)));
+    }
+    rows
+}
+
+// ---------- Favourites ----------
+
+#[derive(Default)]
+struct LikedItems {
+    tracks: Option<HashSet<SharedString>>, // None until TIDAL answered
+    albums: Option<HashSet<SharedString>>,
+    changing: HashSet<SharedString>, // clicked, and TIDAL hasn't answered yet
+}
+
+impl LikedItems {
+    fn of(&mut self, kind: Kind) -> Option<&mut HashSet<SharedString>> {
+        match kind {
+            Kind::Track => self.tracks.as_mut(),
+            Kind::Album => self.albums.as_mut(),
+            _ => None,
+        }
+    }
+}
+
+thread_local! {
+    static LIKED: RefCell<LikedItems> = RefCell::default();
+}
+
+fn refreshHearts(window: &AppWindow) {
+    let likes = window.global::<Likes>();
+    likes.set_version(likes.get_version().wrapping_add(1));
+}
+
+// Shows an item as a favourite or not, in the hearts and in the collection
+fn showLiked(window: &AppWindow, item: &Item, liked: bool) {
+    LIKED.with_borrow_mut(|all| {
+        if let Some(ids) = all.of(item.kind) {
+            if liked {
+                ids.insert(item.id.clone());
+            } else {
+                ids.remove(&item.id);
+            }
+        }
+    });
+    let list = if item.kind == Kind::Track { window.get_myTracks() } else { window.get_myAlbums() };
+    let others = list.iter().filter(|other| other.id != item.id);
+    let list = ModelRc::new(VecModel::from(liked.then(|| item.clone()).into_iter().chain(others).collect::<Vec<_>>()));
+    if item.kind == Kind::Track {
+        window.set_myTracks(list);
+    } else {
+        window.set_myAlbums(list);
+    }
+    refreshHearts(window);
+}
+
 // ---------- Window ----------
 
 // What's needed to ask App for something and show the answer
@@ -321,6 +507,8 @@ struct Gui {
     app: Arc<App>,
     window: Weak<AppWindow>,
     tasks: Handle,
+    commands: UnboundedSender<Command>,
+    status: Arc<Status>,
 }
 
 impl Gui {
@@ -347,11 +535,21 @@ impl Gui {
         let app = self.app.clone();
         self.load(async move { app.getMyPlaylists().await }, |window, list| window.set_myPlaylists(items(list)));
         let app = self.app.clone();
-        self.load(async move { app.getFavouriteAlbums().await }, |window, list| window.set_myAlbums(items(list)));
+        self.load(async move { app.getFavouriteAlbums().await }, |window, list| {
+            let ids = list.iter().map(|album| album.id.to_string().into()).collect();
+            LIKED.with_borrow_mut(|liked| liked.albums = Some(ids));
+            window.set_myAlbums(items(list));
+            refreshHearts(&window);
+        });
         let app = self.app.clone();
         self.load(async move { app.getFavouriteArtists().await }, |window, list| window.set_myArtists(items(list)));
         let app = self.app.clone();
-        self.load(async move { app.getFavouriteTracks().await }, |window, list| window.set_myTracks(items(list)));
+        self.load(async move { app.getFavouriteTracks().await }, |window, list| {
+            let ids = list.iter().map(|track| track.id.to_string().into()).collect();
+            LIKED.with_borrow_mut(|liked| liked.tracks = Some(ids));
+            window.set_myTracks(items(list));
+            refreshHearts(&window);
+        });
     }
 
     fn search(&self, text: SharedString) {
@@ -416,30 +614,88 @@ impl Gui {
         }
     }
 
-    fn play(&self, item: Item) {
+    fn send(&self, command: Command) {
+        if let Some(window) = self.window.upgrade() {
+            window.set_error(SharedString::new()); // it was about the song before
+        }
+        let _ = self.commands.send(command); // only fails when the app is closing
+    }
+
+    fn playTracks(&self, tracks: ModelRc<Item>, index: i32) {
+        let trackIDs: Vec<u64> = tracks.iter().filter_map(|item| rememberSong(&item)).collect();
+        self.send(Command::PlayTracks(trackIDs, index as usize));
+    }
+
+    fn pause(&self) {
+        // A song that couldn't be loaded: try again
+        if !self.status.started.load(Ordering::Relaxed) && !self.status.loading.load(Ordering::Relaxed) {
+            return self.send(Command::Jump(0));
+        }
+        let app = self.app.clone();
+        self.tasks.spawn(async move { app.pause().await });
+    }
+
+    fn seek(&self, place: f32) {
         let Some(window) = self.window.upgrade() else { return };
-        let Ok(trackID) = item.id.parse::<u64>() else { return };
-        // Temporary: App can't say yet what's playing, so show the song that was clicked
-        let before = window.get_now();
-        window.set_now(item.clone());
-        window.set_songLoading(true);
-        showColours(&window);
+        let position = Duration::from_secs_f32(place.clamp(0.0, 1.0) * window.get_now().seconds as f32);
+        // Waits for the download if the song isn't there yet, so not on the window's thread
+        let (app, window) = (self.app.clone(), self.window.clone());
+        self.tasks.spawn_blocking(move || {
+            if let Err(error) = app.seek(position) {
+                let error = format!("Can't go there in the song: {error}");
+                let _ = window.upgrade_in_event_loop(move |window| window.set_error(error.into()));
+            }
+        });
+    }
+
+    fn toggleLike(&self, item: Item) {
+        let (Some(window), Ok(number)) = (self.window.upgrade(), item.id.parse::<u64>()) else { return };
+        let Some(liked) = LIKED.with_borrow_mut(|all| Some(!all.of(item.kind)?.contains(&item.id))) else { return };
+        LIKED.with_borrow_mut(|all| all.changing.insert(item.id.clone()));
+        showLiked(&window, &item, liked);
+
         let (app, window) = (self.app.clone(), self.window.clone());
         self.tasks.spawn(async move {
-            let answer = app.play(trackID).await.map_err(|error| error.to_string());
+            let answer = match (item.kind, liked) {
+                (Kind::Track, true) => app.addFavouriteTrack(number).await,
+                (Kind::Track, false) => app.removeFavouriteTrack(number).await,
+                (_, true) => app.addFavouriteAlbum(number).await,
+                (_, false) => app.removeFavouriteAlbum(number).await,
+            };
             let _ = window.upgrade_in_event_loop(move |window| {
-                if window.get_now().id == item.id {
-                    window.set_songLoading(false);
-                    if answer.is_err() {
-                        window.set_now(before);
-                        showColours(&window);
-                    }
-                }
+                LIKED.with_borrow_mut(|all| all.changing.remove(&item.id));
                 if let Err(error) = answer {
-                    window.set_error(format!("Can't play {}: {error}", item.title).into());
+                    showLiked(&window, &item, !liked); // it didn't work, so show it as it was
+                    window.set_error(format!("Can't change your favourites: {error}").into());
                 }
+                refreshHearts(&window);
             });
         });
+    }
+
+    // Runs a few times a second: shows what App is doing, and starts the next song when one ends
+    fn refresh(&self, shown: &mut (Vec<u64>, Option<u64>, Vec<u64>)) {
+        let Some(window) = self.window.upgrade() else { return };
+        let loading = self.status.loading.load(Ordering::Relaxed);
+        let started = self.status.started.load(Ordering::Relaxed);
+        if started && !loading && self.app.isSilentTemp() {
+            self.status.started.store(false, Ordering::Relaxed);
+            self.send(Command::Next);
+        }
+
+        let queue = (self.app.getPlayedTemp(), self.app.nowPlaying(), self.app.getQueue());
+        if queue != *shown {
+            window.set_queue(ModelRc::new(VecModel::from(queueRows(&queue.0, queue.1, &queue.2))));
+            window.set_now(queue.1.map(knownSong).unwrap_or_default());
+            showColours(&window);
+            *shown = queue;
+        }
+
+        let position = if started { self.app.position() } else { Duration::ZERO };
+        window.set_songLoading(loading);
+        window.set_playing((started || loading) && !self.app.isPaused());
+        window.set_positionText(time(position.as_secs() as u32).into());
+        window.set_progress(position.as_secs_f32() / window.get_now().seconds.max(1) as f32);
     }
 }
 
@@ -455,9 +711,68 @@ fn currentPlace(window: &AppWindow) -> Place {
 }
 
 // Opens the window and returns when it's closed. Has to run on the main thread, inside tokio.
-pub fn run(app: App) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let window = AppWindow::new()?;
-    let gui = Gui { app: Arc::new(app), window: window.as_weak(), tasks: Handle::current() };
+    if auth::isLoggedIn() {
+        match auth::getOldAuth().and_then(App::new) {
+            Ok(app) => start(&window, app),
+            Err(error) => window.set_loginError(error.to_string().into()),
+        }
+    }
+
+    let (weak, tasks) = (window.as_weak(), Handle::current());
+    window.on_login(move || {
+        let Some(window) = weak.upgrade() else { return };
+        window.set_loginRunning(true);
+        window.set_loginError(SharedString::new());
+        let weak = weak.clone();
+        tasks.spawn(async move {
+            let answer = login(weak.clone()).await;
+            let _ = weak.upgrade_in_event_loop(move |window| {
+                window.set_loginRunning(false);
+                window.set_loginLink(SharedString::new());
+                match answer.and_then(|client| App::new(client).map_err(|error| error.to_string())) {
+                    Ok(app) => start(&window, app),
+                    Err(error) => window.set_loginError(error.into()),
+                }
+            });
+        });
+    });
+    window.on_openLink(|link| openLink(&link));
+
+    window.run()?;
+    Ok(())
+}
+
+// Shows the link and the code, opens the browser, and waits until the login is approved
+async fn login(window: Weak<AppWindow>) -> Result<tidalrs::TidalClient, String> {
+    let (client, deviceAuth) = auth::startLogin().await.map_err(|error| error.to_string())?;
+    let (link, code) = (deviceAuth.url.clone(), deviceAuth.user_code.clone());
+    let _ = window.upgrade_in_event_loop(move |window| {
+        openLink(&link);
+        window.set_loginLink(link.into());
+        window.set_loginCode(code.into());
+    });
+    auth::finishLogin(&client, &deviceAuth).await.map_err(|error| error.to_string())?;
+    Ok(client)
+}
+
+fn openLink(link: &str) {
+    // If there's no browser, the link is still on the screen
+    let _ = std::process::Command::new("xdg-open").arg(link).spawn();
+}
+
+// Connects the window to App and loads the library
+fn start(window: &AppWindow, app: App) {
+    let (commands, received) = unbounded_channel();
+    let gui = Gui {
+        app: Arc::new(app),
+        window: window.as_weak(),
+        tasks: Handle::current(),
+        commands,
+        status: Arc::default(),
+    };
+    gui.tasks.spawn(runCommands(gui.app.clone(), gui.status.clone(), received, gui.window.clone()));
 
     let http = reqwest::Client::new();
     let downloads = Arc::new(Semaphore::new(DOWNLOADS_AT_ONCE));
@@ -532,38 +847,38 @@ pub fn run(app: App) -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let playGui = gui.clone();
-    window.on_play(move |item| playGui.play(item));
-    let (app, tasks) = (gui.app.clone(), gui.tasks.clone());
-    window.on_pause(move || {
-        let app = app.clone();
-        tasks.spawn(async move { app.pause().await });
+    window.on_play(move |tracks, index| playGui.playTracks(tracks, index));
+    let queueGui = gui.clone();
+    window.on_addToQueue(move |item| {
+        if let Some(trackID) = rememberSong(&item) {
+            queueGui.send(Command::AddToQueue(trackID));
+        }
     });
-    let (app, tasks) = (gui.app.clone(), gui.tasks.clone());
-    let weak = window.as_weak();
-    window.on_next(move || {
-        let app = app.clone();
-        let window = weak.clone();
-        tasks.spawn(async move {
-            if let Err(error) = app.next().await.map_err(|error| error.to_string()) {
-                let _ = window.upgrade_in_event_loop(move |window| window.set_error(error.into()));
-            }
-        });
-    });
-    let (app, tasks) = (gui.app.clone(), gui.tasks.clone());
-    let weak = window.as_weak();
-    window.on_prev(move || {
-        let app = app.clone();
-        let window = weak.clone();
-        tasks.spawn(async move {
-            if let Err(error) = app.prev().await.map_err(|error| error.to_string()) {
-                let _ = window.upgrade_in_event_loop(move |window| window.set_error(error.into()));
-            }
-        });
-    });
+    let jumpGui = gui.clone();
+    window.on_jumpTo(move |place| jumpGui.send(Command::Jump(place as isize)));
+    let nextGui = gui.clone();
+    window.on_next(move || nextGui.send(Command::Next));
+    let prevGui = gui.clone();
+    window.on_prev(move || prevGui.send(Command::Prev));
+    let pauseGui = gui.clone();
+    window.on_pause(move || pauseGui.pause());
+    let seekGui = gui.clone();
+    window.on_seek(move |place| seekGui.seek(place));
+    let volumeApp = gui.app.clone();
+    window.on_changeVolume(move |volume| volumeApp.setVolume(volume));
 
+    let likes = window.global::<Likes>();
+    likes.on_has(|kind, id, _version| LIKED.with_borrow_mut(|all| all.of(kind).is_some_and(|ids| ids.contains(&id))));
+    likes.on_canChange(|kind, id, _version| LIKED.with_borrow_mut(|all| !id.is_empty() && !all.changing.contains(&id) && all.of(kind).is_some()));
+    let likeGui = gui.clone();
+    likes.on_toggle(move |item| likeGui.toggleLike(item));
+
+    let refreshGui = gui.clone();
+    let mut shown = Default::default();
+    REFRESH.with(|timer| timer.start(TimerMode::Repeated, REFRESH_EVERY, move || refreshGui.refresh(&mut shown)));
+
+    window.set_loggedIn(true);
     gui.loadLibrary();
-    window.run()?;
-    Ok(())
 }
 
 #[cfg(test)]

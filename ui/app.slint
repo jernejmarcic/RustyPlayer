@@ -1,10 +1,17 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, Covers } from "theme.slint";
-import { Kind, Item, Cover, IconButton, Pill, LinkText, ExplicitBadge, TileGrid, TileRow, TrackRow } from "widgets.slint";
+import { Kind, Item, Likes, Heart, Slide, Cover, IconButton, Pill, LinkText, ExplicitBadge, TileGrid, TileRow, TrackRow } from "widgets.slint";
 
-export { Theme, Covers }
+export { Theme, Covers, Likes }
 
 export enum Page { home, search, collection, details }
+
+// A line in the queue panel: a heading, or a song if the heading is empty
+export struct QueueRow {
+    heading: string,
+    item: Item,
+    place: int, // 0 is the song playing now, 1 the next one, -1 the one before
+}
 
 component NavRow inherits Rectangle {
     in property <image> icon;
@@ -47,7 +54,8 @@ component NavRow inherits Rectangle {
 component TrackList inherits ListView {
     in property <[Item]> tracks;
     in property <string> playingID;
-    callback play(Item);
+    callback play([Item], int);
+    callback addToQueue(Item);
     callback openAlbum(Item);
     callback openArtist(Item);
     for item[i] in root.tracks: TrackRow {
@@ -55,7 +63,8 @@ component TrackList inherits ListView {
         item: item;
         number: i + 1;
         playing: item.id == root.playingID;
-        play => { root.play(item); }
+        play => { root.play(root.tracks, i); }
+        addToQueue => { root.addToQueue(item); }
         openAlbum => { root.openAlbum(item); }
         openArtist => { root.openArtist(item); }
     }
@@ -95,9 +104,22 @@ export component AppWindow inherits Window {
     in property <[Item]> detailsTracks;
     in property <[Item]> detailsAlbums;
 
-    // Temporary: the song that was clicked last. Comes from App once it has nowPlaying
-    in-out property <Item> now;
-    in-out property <bool> songLoading;
+    in-out property <Item> now; // the first song in App's queue
+    in property <bool> songLoading;
+    in property <bool> playing;
+    in-out property <float> progress; // 0 to 1
+    in property <string> positionText: "0:00";
+    in-out property <float> volume: 1;
+    property <float> volumeBefore: 1; // what unmuting goes back to
+    in property <[QueueRow]> queue;
+    in-out property <bool> queueOpen;
+    in-out property <string> notice; // "Added to the queue", goes away by itself
+
+    in-out property <bool> loggedIn;
+    in-out property <bool> loginRunning;
+    in-out property <string> loginLink;
+    in-out property <string> loginCode;
+    in-out property <string> loginError;
 
     callback goTo(Page);
     callback back;
@@ -105,10 +127,32 @@ export component AppWindow inherits Window {
     callback openAlbum(Item);
     callback openArtist(Item);
     callback search(string);
-    callback play(Item);
+    callback play([Item], int);
+    callback addToQueue(Item);
+    callback jumpTo(int);
+    callback seek(float);
+    callback changeVolume(float);
+    callback login;
+    callback openLink(string);
     callback pause;
     callback next;
     callback prev;
+
+    function showNotice(text: string) {
+        root.notice = "";
+        root.notice = text;
+    }
+
+    function setVolume(volume: float) {
+        root.volume = volume;
+        root.changeVolume(volume);
+    }
+
+    Timer {
+        interval: 2s;
+        running: root.notice != "";
+        triggered => { root.notice = ""; }
+    }
 
     function showCollection(kind: Kind) {
         root.collectionKind = kind;
@@ -201,9 +245,9 @@ export component AppWindow inherits Window {
                         enabled: root.canGoBack;
                         clicked => { root.back(); }
                     }
-                    if root.loading: Text {
+                    if root.loading || root.notice != "": Text {
                         x: Theme.margin + 40px;
-                        text: "Loading…";
+                        text: root.notice != "" ? root.notice : "Loading…";
                         color: Theme.dim;
                         font-size: 13px;
                     }
@@ -305,7 +349,8 @@ export component AppWindow inherits Window {
                         vertical-stretch: 1;
                         tracks: root.myTracks;
                         playingID: root.now.id;
-                        play(item) => { root.play(item); }
+                        play(tracks, i) => { root.play(tracks, i); }
+                        addToQueue(item) => { root.addToQueue(item); root.showNotice("Added to the queue"); }
                         openAlbum(item) => { root.openAlbum(item); }
                         openArtist(item) => { root.openArtist(item); }
                     }
@@ -339,7 +384,8 @@ export component AppWindow inherits Window {
                         vertical-stretch: 1;
                         tracks: root.foundTracks;
                         playingID: root.now.id;
-                        play(item) => { root.play(item); }
+                        play(tracks, i) => { root.play(tracks, i); }
+                        addToQueue(item) => { root.addToQueue(item); root.showNotice("Added to the queue"); }
                         openAlbum(item) => { root.openAlbum(item); }
                         openArtist(item) => { root.openArtist(item); }
                     }
@@ -373,11 +419,17 @@ export component AppWindow inherits Window {
                                 clicked => { root.openArtist(root.details); }
                             }
                             Text { text: root.details.meta; color: Theme.dim; font-size: 12px; font-weight: 600; letter-spacing: 0.6px; }
-                            // Needs playTracks in App
                             if root.details.kind != Kind.artist: HorizontalLayout {
                                 alignment: start;
                                 padding-top: 6px;
-                                Pill { text: "Play"; selected: true; enabled: false; }
+                                spacing: 8px;
+                                Pill {
+                                    text: "Play";
+                                    selected: true;
+                                    enabled: root.detailsTracks.length > 0;
+                                    clicked => { root.play(root.detailsTracks, 0); }
+                                }
+                                if root.details.kind == Kind.album: VerticalLayout { alignment: center; Heart { item: root.details; } }
                             }
                         }
                     }
@@ -385,7 +437,8 @@ export component AppWindow inherits Window {
                         vertical-stretch: 1;
                         tracks: root.detailsTracks;
                         playingID: root.now.id;
-                        play(item) => { root.play(item); }
+                        play(tracks, i) => { root.play(tracks, i); }
+                        addToQueue(item) => { root.addToQueue(item); root.showNotice("Added to the queue"); }
                         openAlbum(item) => { root.openAlbum(item); }
                         openArtist(item) => { root.openArtist(item); }
                     }
@@ -426,6 +479,7 @@ export component AppWindow inherits Window {
                     }
                     LinkText { text: root.now.artist; size: 13px; clicked => { root.openArtist(root.now); } }
                 }
+                VerticalLayout { alignment: center; Heart { item: root.now; } }
             }
             centre := VerticalLayout {
                 width: clamp(root.width * 0.4, 280px, 560px);
@@ -435,26 +489,151 @@ export component AppWindow inherits Window {
                     alignment: center;
                     spacing: 12px;
                     IconButton { icon: @image-url("icons/media-skip-backward.svg"); label: "Previous"; enabled: root.now.id != ""; clicked => { root.prev(); } }
-                    // Always the pause picture until App can say if it's paused
-                    IconButton { icon: @image-url("icons/media-playback-pause.svg"); label: "Pause"; filled: true; enabled: root.now.id != "" && !root.songLoading; clicked => { root.pause(); } }
+                    IconButton {
+                        icon: root.playing ? @image-url("icons/media-playback-pause.svg") : @image-url("icons/media-playback-start.svg");
+                        label: root.playing ? "Pause" : "Play";
+                        filled: true;
+                        enabled: root.now.id != "";
+                        clicked => { root.pause(); }
+                    }
                     IconButton { icon: @image-url("icons/media-skip-forward.svg"); label: "Next"; enabled: root.now.id != ""; clicked => { root.next(); } }
                 }
-                // Needs position and seek in App
                 HorizontalLayout {
                     spacing: 10px;
-                    Text { width: 60px; text: root.songLoading ? "Loading…" : "-:--"; color: Theme.dim; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
-                    VerticalLayout { alignment: center; horizontal-stretch: 1; Rectangle { height: 3px; border-radius: 1.5px; background: #ffffff2e; opacity: 0.5; } }
-                    Text { width: 60px; text: root.now.duration == "" ? "-:--" : root.now.duration; color: Theme.dim; font-size: 12px; vertical-alignment: center; }
+                    Text {
+                        width: 60px;
+                        text: root.songLoading ? "Loading…" : root.positionText;
+                        color: Theme.dim;
+                        font-size: 12px;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                    Slide {
+                        horizontal-stretch: 1;
+                        label: "Position in the song";
+                        enabled: root.now.id != "" && !root.songLoading;
+                        value: root.progress;
+                        released(place) => { root.seek(place); }
+                    }
+                    Text {
+                        width: 60px;
+                        text: root.now.duration == "" ? "0:00" : root.now.duration;
+                        color: Theme.dim;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
                 }
             }
             HorizontalLayout {
-                x: parent.width - self.width - 16px;
-                width: 76px;
+                x: parent.width - self.width - 20px;
+                width: min(200px, parent.side - 8px);
                 alignment: end;
                 spacing: 4px;
-                VerticalLayout { alignment: center; IconButton { icon: @image-url("icons/view-list.svg"); label: "Queue"; enabled: false; } } // Needs getQueue in App
-                VerticalLayout { alignment: center; IconButton { icon: @image-url("icons/audio-volume-high.svg"); label: "Volume"; enabled: false; } } // Needs setVolume in App
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        icon: @image-url("icons/view-list.svg");
+                        label: root.queueOpen ? "Close the queue" : "Open the queue";
+                        colour: root.queueOpen ? Theme.accent : #ffffffcc;
+                        clicked => { root.queueOpen = !root.queueOpen; }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        icon: root.volume > 0 ? @image-url("icons/audio-volume-high.svg") : @image-url("icons/audio-volume-muted.svg");
+                        label: root.volume > 0 ? "Mute" : "Unmute";
+                        clicked => {
+                            if (root.volume > 0) {
+                                root.volumeBefore = root.volume;
+                                root.setVolume(0);
+                            } else {
+                                root.setVolume(root.volumeBefore);
+                            }
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Slide {
+                        width: 90px;
+                        label: "Volume";
+                        value: root.volume;
+                        moved(volume) => { root.setVolume(volume); }
+                        released(volume) => { root.setVolume(volume); }
+                    }
+                }
             }
+        }
+    }
+
+    // ---------- Queue panel, floating over the page ----------
+    if root.queueOpen: Rectangle {
+        x: parent.width - self.width - 12px;
+        y: 12px;
+        width: 340px;
+        height: parent.height - 84px - 24px;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.line;
+        background: #141414;
+        TouchArea {} // so clicks don't go through to the page
+        Text { x: 16px; y: 17px; text: "Queue"; color: Theme.text; font-size: 16px; font-weight: 700; }
+        IconButton { x: parent.width - 44px; y: 10px; icon: @image-url("icons/window-close.svg"); label: "Close the queue"; clicked => { root.queueOpen = false; } }
+        if root.queue.length == 0: Text { text: "Nothing in the queue"; color: Theme.dim; }
+        ListView {
+            x: 8px;
+            y: 52px;
+            width: parent.width - 16px;
+            height: parent.height - 60px;
+            for row in root.queue: Rectangle {
+                width: 324px;
+                height: 50px;
+                border-radius: 8px;
+                background: jump.has-hover && jump.enabled ? Theme.hover : transparent;
+                if row.heading != "": Text { x: 8px; y: 22px; text: row.heading; color: Theme.dim; font-size: 13px; font-weight: 600; }
+                if row.heading == "": Rectangle {
+                    opacity: row.place < 0 ? 0.6 : 1;
+                    Cover { x: 8px; width: 38px; height: 38px; border-radius: 4px; url: row.item.cover; }
+                    Text { x: 56px; y: 8px; width: 200px; text: row.item.title; color: row.place == 0 ? Theme.accent : Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
+                    Text { x: 56px; y: 27px; width: 200px; text: row.item.artist; color: Theme.dim; font-size: 12px; overflow: elide; }
+                    Text { x: parent.width - self.width - 14px; text: row.item.duration; color: Theme.dim; font-size: 12px; }
+                }
+                jump := TouchArea {
+                    enabled: row.heading == "" && row.place != 0;
+                    mouse-cursor: self.enabled ? pointer : default;
+                    clicked => { root.jumpTo(row.place); }
+                }
+            }
+        }
+    }
+
+    // ---------- Login screen ----------
+    if !root.loggedIn: Rectangle {
+        background: Theme.background;
+        TouchArea {}
+        VerticalLayout {
+            alignment: center;
+            spacing: 18px;
+            Text { text: "RustyPlayer"; color: Theme.text; font-size: 28px; font-weight: 700; horizontal-alignment: center; }
+            Text {
+                text: root.loginLink == "" ? "Log in with your TIDAL account to play music" : "Approve the login in your browser. If it asks for a code, enter this one:";
+                color: Theme.dim;
+                horizontal-alignment: center;
+            }
+            if root.loginLink != "": Text { text: root.loginCode; color: Theme.text; font-size: 32px; font-weight: 700; letter-spacing: 4px; horizontal-alignment: center; }
+            HorizontalLayout {
+                alignment: center;
+                if root.loginLink == "": Pill {
+                    text: root.loginRunning ? "Loading…" : "Log in";
+                    selected: true;
+                    enabled: !root.loginRunning;
+                    clicked => { root.login(); }
+                }
+                if root.loginLink != "": Pill { text: "Open in browser"; selected: true; clicked => { root.openLink(root.loginLink); } }
+            }
+            if root.loginLink != "": Text { text: root.loginLink; color: Theme.dim; font-size: 13px; horizontal-alignment: center; }
+            if root.loginError != "": Text { text: root.loginError; color: #ffb4ab; font-size: 13px; horizontal-alignment: center; wrap: word-wrap; }
         }
     }
 }
